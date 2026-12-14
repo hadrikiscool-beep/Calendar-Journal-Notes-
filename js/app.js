@@ -7,6 +7,7 @@ import * as Editor from './editor.js';
 import { paintBg } from './backgrounds.js';
 import { monthGridHtml, dowHtml } from './calgrid.js';
 import { FONTS } from './fonts.js';
+import * as Sync from './sync.js';
 
 const S = Store.S;
 const PV_CROP = 46;          // page units hidden above the title in previews
@@ -156,7 +157,22 @@ function chipsHtml(active, { addBtn = false, editActive = false } = {}) {
     (addBtn ? `<button class="chip add" data-chip="new">${ic('plus')}New calendar</button>` : '');
 }
 
+// Notes or calendars may have arrived, changed or gone after a sync or restore.
+function refreshAfterSync() {
+  if (calSel !== 'all' && !S.calendars.some(c => c.id === calSel)) calSel = 'all';
+  if (noteFilter !== 'all' && !S.calendars.some(c => c.id === noteFilter)) noteFilter = 'all';
+  if (document.body.dataset.tab === 'calendar') renderCalendar(); else renderNotes();
+  updateSyncDot();
+}
+
+// A small dot on the cloud button when there are changes Drive doesn't have yet.
+function updateSyncDot() {
+  const n = Sync.pendingChanges();
+  $('#syncBtn .sync-dot').hidden = !n;
+}
+
 function renderNotes() {
+  updateSyncDot();
   $('#noteChips').innerHTML = chipsHtml(noteFilter);
   const q = query.trim().toLowerCase();
   const list = S.notes
@@ -190,6 +206,7 @@ function bindHome() {
     Store.setKv('noteFilter', noteFilter);
     renderNotes();
   });
+  $('#syncBtn').addEventListener('click', () => Sync.openSyncSheet(refreshAfterSync));
   $('#searchBtn').addEventListener('click', () => {
     const bar = $('#searchBar');
     bar.hidden = !bar.hidden;
