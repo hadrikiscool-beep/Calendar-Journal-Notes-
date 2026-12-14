@@ -4,6 +4,11 @@ import { uid, today } from './util.js';
 
 export const S = { notes: [], calendars: [], kv: {} };
 const urls = new Map();
+const sigs = new Map();      // note id -> content signature, so unchanged saves keep their sync time
+
+// Sync time of a note or calendar: when its content last changed on any device.
+export const mtOf = x => (x && (x.mt || x.updated || x.created)) || 0;
+const sigOf = n => JSON.stringify({ ...n, mt: 0 });
 
 export async function init() {
   requestPersist();
@@ -11,7 +16,9 @@ export async function init() {
   S.notes = notes || [];
   S.calendars = (cals || []).sort((a, b) => a.order - b.order);
   S.kv = Object.fromEntries((kv || []).map(r => [r.id, r.v]));
+  for (const n of S.notes) sigs.set(n.id, sigOf(n));
   if (!S.calendars.length) await seed();
+  pruneDeleted();
   gcBlobs();
 }
 
@@ -31,31 +38,57 @@ export function newNote(fields = {}) {
   };
 }
 
-export async function saveNote(n) {
+// opts.remote: the note came from sync or a backup, so keep its own sync time.
+export async function saveNote(n, { remote = false } = {}) {
   const copy = { ...n };
   const i = S.notes.findIndex(x => x.id === n.id);
+  const prev = i >= 0 ? S.notes[i] : null;
+  if (!remote) {
+    const sig = sigOf(copy);
+    copy.mt = prev && sigs.get(n.id) === sig ? mtOf(prev) : Date.now();
+  }
+  sigs.set(copy.id, sigOf(copy));
   if (i >= 0) S.notes[i] = copy; else S.notes.push(copy);
   try { await db.put('notes', copy); } catch (e) { console.warn('save failed', e); }
+  return copy;
 }
 
-export async function deleteNote(id) {
+export async function deleteNote(id, { remote = false } = {}) {
   S.notes = S.notes.filter(n => n.id !== id);
+  sigs.delete(id);
+  if (!remote) markDeleted(id);
   await db.del('notes', id).catch(() => {});
 }
 
-export async function saveCalendar(c) {
+export async function saveCalendar(c, { remote = false } = {}) {
+  const copy = remote ? { ...c } : { ...c, mt: Date.now() };
   const i = S.calendars.findIndex(x => x.id === c.id);
-  if (i >= 0) S.calendars[i] = c; else S.calendars.push(c);
-  await db.put('calendars', c).catch(() => {});
+  if (i >= 0) S.calendars[i] = copy; else S.calendars.push(copy);
+  if (remote) S.calendars.sort((a, b) => a.order - b.order);
+  await db.put('calendars', copy).catch(() => {});
+  return copy;
 }
 
-export async function deleteCalendar(id) {
-  if (S.calendars.length <= 1) return false;
+export async function deleteCalendar(id, { remote = false } = {}) {
+  if (!remote && S.calendars.length <= 1) return false;
   S.calendars = S.calendars.filter(c => c.id !== id);
+  if (!remote) markDeleted(id);
   await db.del('calendars', id).catch(() => {});
+  if (remote || !S.calendars.length) return true;
   const to = S.calendars[0].id;
   for (const n of S.notes.filter(n => n.calendarId === id)) await saveNote({ ...n, calendarId: to });
   return true;
+}
+
+/* ---------- deletions (so a sync removes them on other devices too) ---------- */
+export const getDeleted = () => ({ ...getKv('deleted', {}) });
+export const setDeleted = d => setKv('deleted', d);
+function markDeleted(id) { setDeleted({ ...getDeleted(), [id]: Date.now() }); }
+function pruneDeleted() {
+  const d = getDeleted(), old = Date.now() - 400 * 864e5;
+  let changed = false;
+  for (const k in d) if (d[k] < old) { delete d[k]; changed = true; }
+  if (changed) setDeleted(d);
 }
 
 /* ---------- blobs (photos) ---------- */
@@ -75,6 +108,10 @@ export async function blobUrl(id) {
   return u;
 }
 export const blobUrlSync = id => urls.get(id) || '';
+export const getBlob = async id => { const r = await db.get('blobs', id).catch(() => null); return r ? r.blob : null; };
+export async function putBlobAs(id, blob) { await db.put('blobs', { id, blob }); }
+export const blobKeys = () => db.keys('blobs').catch(() => []);
+export const allBlobIds = () => [...new Set(S.notes.flatMap(blobIdsOf))];
 export function blobIdsOf(n) {
   const ids = (n.stickers || []).filter(s => s.kind === 'img').map(s => s.v);
   if (n.bg && n.bg.id === 'photo' && n.bg.blob) ids.push(n.bg.blob);
@@ -82,7 +119,7 @@ export function blobIdsOf(n) {
 }
 export const preloadBlobs = n => Promise.all(blobIdsOf(n).map(blobUrl));
 
-async function gcBlobs() {
+export async function gcBlobs() {
   try {
     const used = new Set(S.notes.flatMap(blobIdsOf));
     const keys = await db.keys('blobs');
@@ -142,5 +179,7 @@ async function seed() {
       { id: uid(), kind: 'svg', v: 'tape-pink', x: 206, y: 652, w: 150, h: 37.5, r: -4, z: 3 },
     ],
   });
-  await saveNote(n);
+  const saved = await saveNote(n);
+  // Remember the starter content so a first sync on a new device can drop it if untouched.
+  await setKv('seedMt', Object.fromEntries([...cals.map(c => [c.id, mtOf(S.calendars.find(x => x.id === c.id))]), [saved.id, saved.mt]]));
 }

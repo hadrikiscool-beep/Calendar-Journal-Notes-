@@ -15,6 +15,11 @@ It is a plain HTML/CSS/JS web app with no build step and no server. Everything i
 - **Stickers and images:** built-in stickers, washi tape, emoji and your own photos. Drag a sticker or photo anywhere on the page. Use its corner handle (or two fingers) to resize and rotate it. You can also duplicate, flip, change the layer order or put it behind the text.
 - **Calendars:** attach any note to a date. Tap a date to see its notes, create a new note for that day, or attach an existing one.
   - Tap **+ New calendar** to make separate calendars (for example Journal, Study notes, Photography) with their own emoji and colour. Tap the pencil on the active calendar to rename or delete it.
+- **Sync & backup** (cloud button on the Notes screen):
+  - **Google Drive sync:** notes, drawings, stickers, photos and calendars are kept in a hidden app folder in your own Drive.
+    - Sync merges both ways: the newer edit of each note wins, and deleted notes are deleted on your other devices too.
+    - A gold dot on the cloud button means this device has changes that aren't synced yet.
+  - **Backup file:** saves everything, photos included, into one `.json` file. Restoring it on any device adds the notes back.
 - **Text styling:** 24 fonts, sizes from 6 to 200 px, and a quick colour strip with recently used colours.
   - Also bold, italic, underline, strikethrough, highlight, alignment and lists.
   - Styles apply to the selected text or to the whole note.
@@ -33,7 +38,34 @@ python3 -m http.server 8000
 1. Host the folder on any static host. The simplest is **GitHub Pages**: Settings → Pages → deploy from this branch.
 2. Open the site in Chrome, then use ⋮ → **Add to Home screen / Install app**.
 
-The app then works offline. Your notes stay in that browser on that device.
+The app then works offline. Your notes are saved on that device. To get them onto another device, use Sync & backup.
+
+## Setting up Google Drive sync (one time, about 10 minutes)
+
+Drive sync needs a Google "client ID" that belongs to you. It's free, and the client ID is not a secret, so it is fine to commit it.
+
+1. Put the app online first (for example GitHub Pages, above) and note its address, such as `https://<your-username>.github.io`.
+2. Go to <https://console.cloud.google.com>, sign in, and create a new project, for example "Cozy Notes".
+3. **APIs & Services → Library:** search for **Google Drive API** and click **Enable**.
+4. **OAuth consent screen** (called **Google Auth Platform** in newer consoles):
+   - Fill in the app name and your email.
+   - Choose **External**.
+   - Under **Audience / Test users**, add the Google account(s) you'll sync with.
+
+   Leaving the app in "Testing" is fine for personal use.
+5. **Credentials** (or **Clients**) → **Create credentials → OAuth client ID**:
+   - Type: **Web application**.
+   - Under **Authorized JavaScript origins**, add your site's origin, e.g. `https://<your-username>.github.io`. Add `http://localhost:8000` too if you test locally.
+   - No redirect URI is needed.
+6. Copy the client ID (it ends in `.apps.googleusercontent.com`) and use it in one of two ways:
+   - Paste it into `js/config.js` and commit. Every device then picks it up automatically.
+   - Or paste it in the app under **Sync & backup**. You'll need to do that once on each device.
+7. In the app, tap the cloud button, then **Connect & sync**, and sign in with Google. Do the same on your other devices.
+
+Sync runs when you tap **Sync now**. Sync before switching devices, and again when you pick up the other one.
+Google's sign-in lasts about an hour, so after that a tap may show the Google sign-in again.
+
+The app can only see its own hidden folder in your Drive, not your other files.
 
 ## Files
 
@@ -45,5 +77,6 @@ The app then works offline. Your notes stay in that browser on that device.
 | `js/ink.js` | Vector stroke rendering, erasers, view transforms |
 | `js/store.js`, `js/db.js` | Data model and IndexedDB storage |
 | `js/backgrounds.js`, `js/stickers.js`, `js/fonts.js` | Backgrounds, sticker art, fonts and colours |
+| `js/sync.js`, `js/config.js` | Google Drive sync, backup files, merge logic; your Google client ID |
 | `js/ui.js`, `js/util.js`, `js/calgrid.js` | Sheets, sliders, helpers, month grid |
 | `sw.js`, `manifest.webmanifest`, `icons/` | Offline support and install |

@@ -1,9 +1,9 @@
 // Offline support: serve the app shell from cache, refresh it in the background.
-const VERSION = 'cozy-notes-v1';
+const VERSION = 'cozy-notes-v2';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/app.js', 'js/editor.js', 'js/ink.js', 'js/backgrounds.js', 'js/stickers.js', 'js/fonts.js',
-  'js/ui.js', 'js/store.js', 'js/db.js', 'js/util.js', 'js/calgrid.js',
+  'js/ui.js', 'js/store.js', 'js/db.js', 'js/util.js', 'js/calgrid.js', 'js/sync.js', 'js/config.js',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png',
 ];
 
