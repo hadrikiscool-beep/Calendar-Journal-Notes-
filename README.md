@@ -47,10 +47,11 @@ The app's files are packed inside the APK, so it works fully offline.
 
 GitHub builds it for you (`.github/workflows/android.yml`):
 
-1. **One-time setup:** add the signing key's password as a secret.
+1. **One-time setup:** choose a password for the app's signing key and add it as a secret.
    - Go to Settings → Secrets and variables → Actions → **New repository secret**.
-   - Name: `KEYSTORE_PASSWORD`. Value: the password you were given.
-   - The signing key itself is in `android/keystore.p12.enc`, encrypted with that password.
+   - Name: `KEYSTORE_PASSWORD`. Value: a password of 8+ letters and numbers.
+   - Keep the password somewhere safe.
+   - The first build on `main` creates the signing key and saves it to `android/keystore.p12.enc`, encrypted with your password. Later builds reuse it, which is what lets updates install over the old app.
 2. **Build:** every push to `main` builds a signed APK and publishes it on the **Releases** page as *Cozy Notes 1.0.N*. You can also start a build from Actions → Android APK → **Run workflow**.
 3. **Install:** on your phone, open the latest release and tap the `.apk`. Allow Chrome to install unknown apps when Android asks.
    - Later versions install over the old one and keep your notes.
