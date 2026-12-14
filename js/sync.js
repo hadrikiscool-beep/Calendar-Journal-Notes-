@@ -3,6 +3,7 @@ import { esc, ic, today } from './util.js';
 import * as Store from './store.js';
 import * as UI from './ui.js';
 import { GOOGLE_CLIENT_ID } from './config.js';
+import { isNative, shareTextFile } from './native.js';
 
 const S = Store.S;
 const APP = 'cozy-notes';
@@ -98,14 +99,20 @@ export async function exportBackup() {
     const b = await Store.getBlob(id);
     if (b) d.blobs[id] = await toDataUrl(b);
   }
-  const blob = new Blob([JSON.stringify(d)], { type: 'application/json' });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = `cozy-notes-backup-${today()}.json`;
-  document.body.append(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+  const json = JSON.stringify(d);
+  const name = `cozy-notes-backup-${today()}.json`;
+  if (isNative) {
+    // In the Android app: Android's share sheet (Save to Drive, Files, email…).
+    if (!(await shareTextFile(name, json))) return null;
+  } else {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+    a.download = name;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+  }
   await Store.setKv('lastBackup', Date.now());
   return { notes: d.notes.length, photos: Object.keys(d.blobs).length };
 }
@@ -358,6 +365,11 @@ export function openSyncSheet(onChanged) {
     const lb = Store.getKv('lastBackup', 0);
     body.querySelector('[data-bnote]').textContent = lb ? `Last backup saved ${ago(lb)}.` : '';
     const head = `<div class="sync-head"><span class="sync-ic">${ic('cloud')}</span><div><b>Google Drive</b><small>`;
+    if (isNative) {
+      drive.innerHTML = `${head}Google sign-in for Drive sync isn’t set up in the Android app yet.</small></div></div>
+        <p class="sync-setup">To move notes to another phone, tap <b>Save backup</b> below and choose <b>Drive</b> (or Files) in the share menu. On the other phone, tap <b>Restore</b> and pick that file.</p>`;
+      return;
+    }
     if (!id) {
       drive.innerHTML = `${head}Keep your notes in your own Google Drive and sync them between devices.</small></div></div>
         <p class="sync-setup">Drive sync needs a one-time setup: create a free Google client ID (steps in the app's README), then paste it here or into <code>js/config.js</code>.</p>
@@ -383,7 +395,7 @@ export function openSyncSheet(onChanged) {
 
   const warm = () => prepareGoogle().catch(e => { if (clientId()) setMsg(e.message, true); });
   draw();
-  if (clientId()) warm();
+  if (clientId() && !isNative) warm();
 
   body.addEventListener('click', async e => {
     const b = e.target.closest('[data-a]');
@@ -430,7 +442,7 @@ export function openSyncSheet(onChanged) {
       b.disabled = true;
       try {
         const r = await exportBackup();
-        UI.toast(`Backup saved: ${plural(r.notes, 'note')}${r.photos ? `, ${plural(r.photos, 'photo')}` : ''}`);
+        if (r) UI.toast(`Backup saved: ${plural(r.notes, 'note')}${r.photos ? `, ${plural(r.photos, 'photo')}` : ''}`);
       } catch {
         UI.toast('Could not save the backup');
       }
