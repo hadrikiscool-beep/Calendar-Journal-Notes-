@@ -1,0 +1,82 @@
+# Builds the Android app (APK) from the web app with Capacitor.
+# On every push to main it publishes a signed APK on the repository's Releases page.
+name: Android APK
+
+on:
+  push:
+    branches: ['**']
+    paths-ignore: ['README.md']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Copy the web app into the Android project
+        run: |
+          npm ci
+          npm run build
+          npx cap sync android
+
+      - name: Unlock the signing key
+        id: key
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_PASSWORD" ]; then
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::No KEYSTORE_PASSWORD secret yet, so this APK is unsigned and can't be installed. See README → Android app."
+            exit 0
+          fi
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in android/keystore.p12.enc \
+            -out "$RUNNER_TEMP/release.p12" -pass env:KEYSTORE_PASSWORD
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Build the APK
+        working-directory: android
+        env:
+          VERSION_CODE: ${{ github.run_number }}
+          ANDROID_KEYSTORE_FILE: ${{ steps.key.outputs.signed == 'true' && format('{0}/release.p12', runner.temp) || '' }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: cozynotes
+          ANDROID_KEY_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon --stacktrace
+          mkdir -p ../dist
+          for f in app/build/outputs/apk/release/*.apk; do cp "$f" "../dist/CozyNotes-1.0.${VERSION_CODE}.apk"; done
+          ls -la ../dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CozyNotes-1.0.${{ github.run_number }}
+          path: dist/*.apk
+
+      - name: Publish on the Releases page
+        if: github.ref == 'refs/heads/main' && steps.key.outputs.signed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v1.0.${{ github.run_number }}" dist/*.apk \
+            --title "Cozy Notes 1.0.${{ github.run_number }}" \
+            --notes "Download the .apk below on your Android phone and open it to install or update Cozy Notes." \
+            --latest

@@ -8,6 +8,7 @@ import { paintBg } from './backgrounds.js';
 import { monthGridHtml, dowHtml } from './calgrid.js';
 import { FONTS } from './fonts.js';
 import * as Sync from './sync.js';
+import { isNative } from './native.js';
 
 const S = Store.S;
 const PV_CROP = 46;          // page units hidden above the title in previews
@@ -49,7 +50,15 @@ async function main() {
   await route();
   document.body.classList.add('ready');
 
-  if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
+  if (!isNative && 'serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
+    // When an update takes over, reload once so every file is from the same version.
+    const hadController = !!navigator.serviceWorker.controller;
+    let reloading = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController || reloading || Editor.isOpen() || UI.sheetOpen()) return;
+      reloading = true;
+      location.reload();
+    });
     navigator.serviceWorker.register('sw.js').catch(() => {});
   }
 }
@@ -167,8 +176,8 @@ function refreshAfterSync() {
 
 // A small dot on the cloud button when there are changes Drive doesn't have yet.
 function updateSyncDot() {
-  const n = Sync.pendingChanges();
-  $('#syncBtn .sync-dot').hidden = !n;
+  const dot = $('#syncBtn .sync-dot');
+  if (dot) dot.hidden = !Sync.pendingChanges();
 }
 
 function renderNotes() {
@@ -206,7 +215,8 @@ function bindHome() {
     Store.setKv('noteFilter', noteFilter);
     renderNotes();
   });
-  $('#syncBtn').addEventListener('click', () => Sync.openSyncSheet(refreshAfterSync));
+  const syncBtn = $('#syncBtn');
+  if (syncBtn) syncBtn.addEventListener('click', () => Sync.openSyncSheet(refreshAfterSync));
   $('#searchBtn').addEventListener('click', () => {
     const bar = $('#searchBar');
     bar.hidden = !bar.hidden;
@@ -430,4 +440,4 @@ function calendarForm(cal, done) {
   if (!editing) setTimeout(() => form.querySelector('#cfName').focus(), 250);
 }
 
-main();
+main().catch(err => { console.error(err); if (window.__bootFail) window.__bootFail(); });

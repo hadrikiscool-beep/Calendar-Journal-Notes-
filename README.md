@@ -40,6 +40,35 @@ python3 -m http.server 8000
 
 The app then works offline. Your notes are saved on that device. To get them onto another device, use Sync & backup.
 
+## Android app (APK)
+
+The `android/` folder wraps the same web app into a real Android app with [Capacitor](https://capacitorjs.com).
+The app's files are packed inside the APK, so it works fully offline.
+
+GitHub builds it for you (`.github/workflows/android.yml`):
+
+1. **One-time setup:** add the signing key's password as a secret.
+   - Go to Settings → Secrets and variables → Actions → **New repository secret**.
+   - Name: `KEYSTORE_PASSWORD`. Value: the password you were given.
+   - The signing key itself is in `android/keystore.p12.enc`, encrypted with that password.
+2. **Build:** every push to `main` builds a signed APK and publishes it on the **Releases** page as *Cozy Notes 1.0.N*. You can also start a build from Actions → Android APK → **Run workflow**.
+3. **Install:** on your phone, open the latest release and tap the `.apk`. Allow Chrome to install unknown apps when Android asks.
+   - Later versions install over the old one and keep your notes.
+
+Things to know:
+
+- The Android app keeps its own notes, separate from the website. Move notes between them with **Sync & backup → Save backup / Restore**.
+- In the Android app, Save backup opens Android's share menu (Drive, Files, email…).
+- Google Drive sign-in only works in the website version for now.
+
+Building it yourself needs Node 24+, JDK 21 and the Android SDK:
+
+```sh
+npm ci
+npm run sync          # copy the web app into android/
+cd android && ./gradlew assembleRelease
+```
+
 ## Setting up Google Drive sync (one time, about 10 minutes)
 
 Drive sync needs a Google "client ID" that belongs to you. It's free, and the client ID is not a secret, so it is fine to commit it.
@@ -79,4 +108,6 @@ The app can only see its own hidden folder in your Drive, not your other files.
 | `js/backgrounds.js`, `js/stickers.js`, `js/fonts.js` | Backgrounds, sticker art, fonts and colours |
 | `js/sync.js`, `js/config.js` | Google Drive sync, backup files, merge logic; your Google client ID |
 | `js/ui.js`, `js/util.js`, `js/calgrid.js` | Sheets, sliders, helpers, month grid |
+| `fonts/` | Self-hosted Google Fonts (SIL Open Font License / Apache 2.0) |
 | `sw.js`, `manifest.webmanifest`, `icons/` | Offline support and install |
+| `android/`, `capacitor.config.json`, `package.json`, `scripts/` | Android app (Capacitor) |

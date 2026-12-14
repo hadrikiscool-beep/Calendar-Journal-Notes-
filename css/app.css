@@ -360,3 +360,10 @@ body[data-tab="calendar"] .fab { display: none; }
 .link { color: var(--gold2); font-weight: 600; font-size: 14px; padding: 6px 0; }
 .spin { animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
+
+/* start-up repair screen */
+#bootFail { position: fixed; inset: 0; z-index: 200; background: rgba(11, 10, 9, .92); display: grid; place-items: center; padding: 24px; }
+#bootFail[hidden], body.ready #bootFail { display: none; }
+.bf-card { background: #1d1a17; border: 1px solid var(--line); border-radius: 22px; padding: 22px; max-width: 360px; }
+.bf-card b { font-size: 18px; }
+.bf-card p { color: var(--muted); line-height: 1.45; margin: 8px 0 0; }
