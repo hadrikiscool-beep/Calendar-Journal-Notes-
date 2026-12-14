@@ -1,1 +1,49 @@
-# Calendar-Journal-Notes-
+# Cozy Notes — Calendar · Journal · Notes
+
+A notes and journal app for your phone. You can type and draw on the same page, decorate it with stickers and photos, and keep separate calendars for different parts of your life.
+It is a plain HTML/CSS/JS web app with no build step and no server. Everything is stored on your device (IndexedDB), and it can be installed as an app on Android.
+
+## Features
+
+- **Cozy backgrounds:** animated scenes (starry night, Saturn, rainy window, candlelight, fireflies, snowy cabin, sakura, dusk, ocean, cocoa), paper and grid pages, plain colours, or your own photo.
+- **Draw on the same note you type on:** tap the pen to switch the page into drawing mode.
+  - Pinch with two fingers to **zoom and rotate** the page freely. Rotation snaps to straight angles, and the HUD has a lock button.
+  - **Brush size follows the zoom.** The size you pick is the size on screen, so zooming in gives a finer line on the page.
+  - Pen, marker and highlighter. Stylus pressure is supported, and when a stylus is detected, fingers pan automatically.
+  - **Two erasers:** the *pixel eraser* rubs out only what it touches. The *stroke eraser* deletes a whole stroke (everything from touching the screen to lifting off) with a single touch.
+  - Undo and redo.
+- **Stickers and images:** built-in stickers, washi tape, emoji and your own photos. Drag a sticker or photo anywhere on the page. Use its corner handle (or two fingers) to resize and rotate it. You can also duplicate, flip, change the layer order or put it behind the text.
+- **Calendars:** attach any note to a date. Tap a date to see its notes, create a new note for that day, or attach an existing one.
+  - Tap **+ New calendar** to make separate calendars (for example Journal, Study notes, Photography) with their own emoji and colour. Tap the pencil on the active calendar to rename or delete it.
+- **Text styling:** 24 fonts, sizes from 6 to 200 px, and a quick colour strip with recently used colours.
+  - Also bold, italic, underline, strikethrough, highlight, alignment and lists.
+  - Styles apply to the selected text or to the whole note.
+
+## Running it
+
+It must be served over http(s), because ES modules don't load from `file://`:
+
+```sh
+python3 -m http.server 8000
+# open http://localhost:8000
+```
+
+### On an Android phone
+
+1. Host the folder on any static host. The simplest is **GitHub Pages**: Settings → Pages → deploy from this branch.
+2. Open the site in Chrome, then use ⋮ → **Add to Home screen / Install app**.
+
+The app then works offline. Your notes stay in that browser on that device.
+
+## Files
+
+| Path | What it holds |
+| --- | --- |
+| `index.html`, `css/app.css` | App shell and styles |
+| `js/app.js` | Notes list, calendar view, routing |
+| `js/editor.js` | Note editor: text, drawing, stickers, sheets |
+| `js/ink.js` | Vector stroke rendering, erasers, view transforms |
+| `js/store.js`, `js/db.js` | Data model and IndexedDB storage |
+| `js/backgrounds.js`, `js/stickers.js`, `js/fonts.js` | Backgrounds, sticker art, fonts and colours |
+| `js/ui.js`, `js/util.js`, `js/calgrid.js` | Sheets, sliders, helpers, month grid |
+| `sw.js`, `manifest.webmanifest`, `icons/` | Offline support and install |
