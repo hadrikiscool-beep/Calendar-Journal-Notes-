@@ -1,7 +1,7 @@
 // Tiny IndexedDB wrapper with an in-memory fallback (private mode, sandboxed frames).
 
 const NAME = 'cozy-notes';
-const STORES = ['notes', 'calendars', 'blobs', 'kv'];
+const STORES = ['notes', 'calendars', 'folders', 'blobs', 'kv'];
 let dbp = null;
 let mem = null;
 
@@ -9,7 +9,7 @@ function open() {
   if (dbp) return dbp;
   dbp = new Promise(resolve => {
     try {
-      const req = indexedDB.open(NAME, 1);
+      const req = indexedDB.open(NAME, 2);
       req.onupgradeneeded = () => {
         const d = req.result;
         for (const s of STORES) if (!d.objectStoreNames.contains(s)) d.createObjectStore(s, { keyPath: 'id' });

@@ -105,5 +105,17 @@ const P = {
   download: 'M12 4v11 M7 10l5 5 5-5 M5 20h14',
   upload: 'M12 16V5 M7 10l5-5 5 5 M5 20h14',
   sync: 'M20 12a8 8 0 01-14.3 4.9 M4 12a8 8 0 0114.3-4.9 M18.5 3.5v3.8h-3.8 M5.5 20.5v-3.8h3.8',
+  folder: 'M3 7a2 2 0 012-2h4.6l2 2H19a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z',
+  folderPlus: 'M3 7a2 2 0 012-2h4.6l2 2H19a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z M12 11v5 M9.5 13.5h5',
+  book: 'M5 4h11a3 3 0 013 3v13H7a2 2 0 01-2-2z M5 17a2 2 0 012-2h12 M9 4v11',
+  pagePlus: 'M6 3h8l4 4v14H6z M14 3v4h4 M12 11v6 M9 14h6',
+  sparkles: 'M12 3l1.7 4.8L18.5 9.5l-4.8 1.7L12 16l-1.7-4.8-4.8-1.7 4.8-1.7z M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z',
+  sunCloud: 'M12 4v2 M5.6 6.6l1.4 1.4 M18.4 6.6l-1.4 1.4 M9 12a3.5 3.5 0 116.5-1.5 M8 19h9.5a3.5 3.5 0 00.4-7 5 5 0 00-9.6-1 3.8 3.8 0 00-.3 8z',
+  pinLoc: 'M12 21s-6-5.6-6-10a6 6 0 1112 0c0 4.4-6 10-6 10z M12 11a2 2 0 100-4 2 2 0 000 4z',
+  sliders: 'M4 7h16 M4 17h16 M9 4v6 M15 14v6',
+  bag: 'M6 8h12l1 12H5z M9 8V6a3 3 0 016 0v2',
+  grid: 'M4 4h7v7H4z M13 4h7v7h-7z M4 13h7v7H4z M13 13h7v7h-7z',
+  pages: 'M8 4h11v13H8z M5 8v12h11',
+  checkCircle: 'M12 21a9 9 0 110-18 9 9 0 010 18z M8.5 12.2l2.3 2.3 4.8-5',
 };
 export const ic = (n, cls = '') => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true"><path d="${P[n] || ''}"/></svg>`;

@@ -17,7 +17,7 @@ const TOKEN_KEY = 'cozy-notes-gtoken';
 /* merging                                                                */
 /* ====================================================================== */
 
-const snapshot = () => ({ app: APP, v: 1, saved: Date.now(), notes: S.notes, calendars: S.calendars, deleted: Store.getDeleted() });
+const snapshot = () => ({ app: APP, v: 2, saved: Date.now(), notes: S.notes, calendars: S.calendars, folders: S.folders, deleted: Store.getDeleted() });
 const valid = d => d && d.app === APP && Array.isArray(d.notes) && Array.isArray(d.calendars);
 
 // Merge another copy of the data into this device. The newer edit of each note wins and
@@ -62,6 +62,10 @@ async function mergeIn(inc, { restore = false } = {}) {
   };
   await mergeList(S.calendars, inc.calendars,
     c => Store.saveCalendar(c, { remote: true }), id => Store.deleteCalendar(id, { remote: true }), false);
+  if (Array.isArray(inc.folders)) {
+    await mergeList(S.folders, inc.folders,
+      f => Store.saveFolder(f, { remote: true }), id => Store.deleteFolder(id, { remote: true }), false);
+  }
   await mergeList(S.notes, inc.notes,
     n => Store.saveNote(n, { remote: true }), id => Store.deleteNote(id, { remote: true }), true);
   await Store.setDeleted(del);

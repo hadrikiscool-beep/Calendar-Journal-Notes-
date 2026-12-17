@@ -1,5 +1,5 @@
-// App shell: routing, the notes list and the calendar view.
-import { $, $$, esc, ic, textOf, sanitize, today, parseYmd, ymd, fmtShort, fmtLong, MONTHS, MON, uid } from './util.js';
+// App shell: routing, notes home with customizable folders/notebooks, calendar with 3D page flip, themes & SkyMood.
+import { $, $$, esc, ic, textOf, sanitize, today, fmtShort, fmtLong, MON, uid } from './util.js';
 import * as Store from './store.js';
 import * as UI from './ui.js';
 import * as Ink from './ink.js';
@@ -8,16 +8,41 @@ import { paintBg } from './backgrounds.js';
 import { monthGridHtml, dowHtml } from './calgrid.js';
 import { FONTS } from './fonts.js';
 import * as Sync from './sync.js';
+import * as Themes from './themes.js';
+import * as SkyMood from './skymood.js';
 import { isNative } from './native.js';
 
 const S = Store.S;
-const PV_CROP = 46;          // page units hidden above the title in previews
-let noteFilter = 'all';
+const PV_CROP = 46;
 let query = '';
+let activeFolderId = null;     // null = root Notes home, or folder id
+let nbViewMode = 'pages';      // inside a notebook folder: 'pages' | 'grid'
+let nbPageIdx = 0;             // current page index inside notebook reader
+let selectMode = false;
+let selectedNotes = new Set();
+
 let calSel = 'all';
 let calY, calM, calDay;
 let openedFromApp = false;
 let pendingNew = null;
+
+/* ====================================================================== */
+/* folder looks                                                           */
+/* ====================================================================== */
+
+export const FOLDER_STYLES = [
+  { id: 'notebook', name: 'Notebook', desc: 'Stitched cover — notes act as flip-through pages', icon: '📖' },
+  { id: 'folder', name: 'Stationery Folder', desc: 'Tabbed paper folder with peeking notes', icon: '🗂️' },
+  { id: 'binder', name: 'Ring Binder', desc: 'Hardcover 3-ring scrapbook with divider tabs', icon: '📒' },
+  { id: 'envelope', name: 'Letter Pouch', desc: 'Kraft envelope with wax seal', icon: '✉️' },
+  { id: 'box', name: 'Keepsake Box', desc: 'Warm wooden desk tray with nameplate', icon: '📦' },
+];
+
+const FOLDER_COLORS = [
+  '#2d5a3b', '#8d5b3e', '#3b577c', '#7c445c', '#5b4c7a',
+  '#b57c3a', '#466a65', '#6e4d3a', '#3f4652', '#a85a4a',
+];
+const FOLDER_EMOJI = '🌿 📔 ✨ 🍄 🪶 🍵 🌸 🌙 🎨 📚 💌 🧸 🪴 📷 🎵 🏔️ 🌊 🕯️ ⭐ 🦋'.split(' ');
 
 /* ====================================================================== */
 /* boot                                                                   */
@@ -25,33 +50,39 @@ let pendingNew = null;
 
 async function main() {
   await Store.init();
-  noteFilter = Store.getKv('noteFilter', 'all');
   calSel = Store.getKv('calSel', 'all');
   if (calSel !== 'all' && !S.calendars.some(c => c.id === calSel)) calSel = 'all';
-  if (noteFilter !== 'all' && !S.calendars.some(c => c.id === noteFilter)) noteFilter = 'all';
   const t = new Date();
   calY = t.getFullYear(); calM = t.getMonth(); calDay = today();
 
+  Themes.applyMenuTheme();
+  SkyMood.startAutoUpdates();
+  SkyMood.subscribe(() => {
+    Themes.applyMenuTheme();
+    if (Editor.isOpen()) Editor.refreshTheme();
+  });
+
   Editor.initEditor({
-    onBack: () => { if (openedFromApp) history.back(); else location.replace('#notes'); },
+    onBack: () => { if (openedFromApp) history.back(); else location.replace(activeFolderId ? `#folder-${activeFolderId}` : '#notes'); },
     newCalendar: cb => calendarForm(null, cb),
     openNote: id => { location.replace(`#note-${id}`); },
+    openThemeSheet: () => Themes.openThemeSheet(() => { if (Editor.isOpen()) Editor.refreshTheme(); }),
+    moveToFolder: note => moveNoteSheet(note.id),
     deleteNote: async id => {
       await Editor.closeEditor({ discard: true });
       UI.toast('Note deleted');
-      if (openedFromApp) history.back(); else location.replace('#notes');
+      if (openedFromApp) history.back(); else location.replace(activeFolderId ? `#folder-${activeFolderId}` : '#notes');
     },
   });
 
   bindHome();
   bindCalendar();
   window.addEventListener('hashchange', route);
-  new ResizeObserver(() => sizePreviews()).observe($('#noteGrid'));
+  new ResizeObserver(() => sizePreviews()).observe($('#home'));
   await route();
   document.body.classList.add('ready');
 
   if (!isNative && 'serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
-    // When an update takes over, reload once so every file is from the same version.
     const hadController = !!navigator.serviceWorker.controller;
     let reloading = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => {
@@ -64,7 +95,7 @@ async function main() {
 }
 
 /* ====================================================================== */
-/* routing:  #notes  #calendar  #note-<id>                                */
+/* routing:  #notes  #folder-<id>  #calendar  #note-<id>                  */
 /* ====================================================================== */
 
 let routing = Promise.resolve();
@@ -83,8 +114,26 @@ async function doRoute() {
     await Editor.openEditor(n, { isNew });
     return;
   }
-  if (Editor.isOpen()) await Editor.closeEditor();
+  if (Editor.isOpen()) {
+    await Editor.closeEditor();
+    Themes.applyMenuTheme();
+  }
   openedFromApp = false;
+  if (h.startsWith('folder-')) {
+    const fid = h.slice(7);
+    const f = Store.folderById(fid);
+    if (!f) { location.replace('#notes'); return; }
+    if (activeFolderId !== fid) {
+      activeFolderId = fid;
+      nbPageIdx = 0;
+      nbViewMode = f.style === 'notebook' ? 'pages' : 'grid';
+    }
+    document.body.dataset.tab = 'notes';
+    for (const a of $$('.tabbar button')) a.classList.toggle('on', a.dataset.tab === 'notes');
+    renderNotes();
+    return;
+  }
+  activeFolderId = null;
   const tab = h === 'calendar' ? 'calendar' : 'notes';
   document.body.dataset.tab = tab;
   for (const a of $$('.tabbar button')) a.classList.toggle('on', a.dataset.tab === tab);
@@ -96,8 +145,14 @@ function openNote(id) {
   location.hash = `#note-${id}`;
 }
 
+function openFolder(id) {
+  exitSelectMode();
+  location.hash = `#folder-${id}`;
+}
+
 async function createNote(fields = {}) {
-  const n = Store.newNote(fields);
+  const f = activeFolderId ? { folderId: activeFolderId, ...fields } : fields;
+  const n = Store.newNote(f);
   await Store.saveNote(n);
   pendingNew = n.id;
   openNote(n.id);
@@ -108,19 +163,22 @@ async function createNote(fields = {}) {
 /* ====================================================================== */
 
 function previewHtml(n) {
-  const st = n.style || {};
+  const pages = Store.notePages(n);
+  const p0 = pages[0] || n;
+  const st = p0.style || {};
   const size = st.fontSize || 18;
   const vars = `--nf:${st.fontFamily || FONTS[0].css};--ns:${size}px;--ts:${Math.max(24, Math.round(size * 1.55))}px;${st.color ? `--nc:${st.color};` : ''}`;
   return `<div class="pv" data-pv="${n.id}">
     <div class="pv-bg"></div>
     <div class="pv-world"><div class="npage" style="${esc(vars)}">
       <div class="meta"></div>
-      <div class="title-row"><div class="title">${esc(n.title)}</div></div>
+      <div class="title-row"><div class="title">${esc(p0.title || '')}</div></div>
       <div class="rule"></div>
-      <div class="body">${sanitize(n.html)}</div>
-    </div><div class="pv-stk">${Editor.stickersHtml(n.stickers || [])}</div></div>
+      <div class="body">${sanitize(p0.html || '')}</div>
+    </div><div class="pv-stk">${Editor.stickersHtml(p0.stickers || [])}</div></div>
     <canvas class="pv-ink"></canvas>
     ${n.pinned ? `<span class="pv-pin">${ic('pin')}</span>` : ''}
+    ${pages.length > 1 ? `<span class="pv-pages">${ic('pages')}${pages.length}</span>` : ''}
   </div>`;
 }
 
@@ -129,13 +187,14 @@ async function hydratePreviews(root) {
     const n = Store.noteById(el.dataset.pv);
     if (!n) continue;
     await Store.preloadBlobs(n);
-    const bg = n.bg || { id: 'starry' };
+    const p0 = Store.notePages(n)[0] || n;
+    const bg = p0.bg || { id: 'starry' };
     const def = paintBg(el.querySelector('.pv-bg'), bg, { still: true, photoUrl: bg.blob ? Store.blobUrlSync(bg.blob) : '' });
     const pg = el.querySelector('.npage');
     pg.style.setProperty('--ink', def.ink);
-    if (def.page) { el.querySelector('.pv-world').style.background = def.page; }
+    if (def.page) el.querySelector('.pv-world').style.background = def.page;
     for (const img of $$('.stk img', el)) {
-      const s = (n.stickers || []).find(x => x.id === img.closest('.stk').dataset.id);
+      const s = (p0.stickers || []).find(x => x.id === img.closest('.stk').dataset.id);
       if (s && s.kind === 'img') img.src = Store.blobUrlSync(s.v);
     }
   }
@@ -152,78 +211,367 @@ function sizePreviews(root = document) {
     const d = Math.min(devicePixelRatio || 1, 2);
     c.width = Math.round(w * d); c.height = Math.round(h * d);
     const n = Store.noteById(el.dataset.pv);
-    if (n && n.strokes && n.strokes.length) Ink.render(c.getContext('2d'), n.strokes, { z: k, r: 0, x: 0, y: -PV_CROP * k }, d, w, h);
+    const p0 = n ? (Store.notePages(n)[0] || n) : null;
+    if (p0 && p0.strokes && p0.strokes.length) Ink.render(c.getContext('2d'), p0.strokes, { z: k, r: 0, x: 0, y: -PV_CROP * k }, d, w, h);
   }
 }
 
 /* ====================================================================== */
-/* notes list                                                             */
+/* notes home & folders / notebooks                                       */
 /* ====================================================================== */
 
-function chipsHtml(active, { addBtn = false, editActive = false } = {}) {
-  return `<button class="chip${active === 'all' ? ' on' : ''}" data-chip="all">All</button>` +
-    S.calendars.map(c => `<button class="chip${active === c.id ? ' on' : ''}" data-chip="${c.id}" style="--c:${esc(c.color)}"><span class="chip-emo">${esc(c.emoji)}</span>${esc(c.name)}${editActive && active === c.id ? `<span class="chip-edit" data-edit="${c.id}" aria-label="Edit calendar">${ic('edit')}</span>` : ''}</button>`).join('') +
-    (addBtn ? `<button class="chip add" data-chip="new">${ic('plus')}New calendar</button>` : '');
-}
-
-// Notes or calendars may have arrived, changed or gone after a sync or restore.
 function refreshAfterSync() {
   if (calSel !== 'all' && !S.calendars.some(c => c.id === calSel)) calSel = 'all';
-  if (noteFilter !== 'all' && !S.calendars.some(c => c.id === noteFilter)) noteFilter = 'all';
+  if (activeFolderId && !Store.folderById(activeFolderId)) activeFolderId = null;
   if (document.body.dataset.tab === 'calendar') renderCalendar(); else renderNotes();
   updateSyncDot();
 }
 
-// A small dot on the cloud button when there are changes Drive doesn't have yet.
 function updateSyncDot() {
   const dot = $('#syncBtn .sync-dot');
   if (dot) dot.hidden = !Sync.pendingChanges();
 }
 
+function noteSearchText(n) {
+  const pages = Store.notePages(n);
+  return pages.map(p => `${p.title || ''} ${textOf(p.html || '')}`).join(' ').toLowerCase();
+}
+
+function folderCardHtml(f) {
+  const items = S.notes.filter(n => n.folderId === f.id);
+  const style = f.style || 'notebook';
+  const countLbl = style === 'notebook'
+    ? (items.length === 1 ? '1 page' : `${items.length} pages`)
+    : (items.length === 1 ? '1 note' : `${items.length} notes`);
+  const peeks = items.slice(0, 2).map(n => `<i class="fk-peek"></i>`).join('');
+  return `<button class="folder-card fs-${esc(style)}" data-fid="${f.id}" style="--fc:${esc(f.color || '#2d5a3b')}">
+    <div class="fk-art">
+      ${style === 'notebook' ? '<span class="fk-spine"></span><span class="fk-band"></span><span class="fk-edges"></span>' : ''}
+      ${style === 'folder' ? `<span class="fk-tab"></span><span class="fk-peeks">${peeks}</span>` : ''}
+      ${style === 'binder' ? '<span class="fk-rings"><i></i><i></i><i></i></span><span class="fk-dividers"><i></i><i></i><i></i></span>' : ''}
+      ${style === 'envelope' ? '<span class="fk-flap"></span><span class="fk-seal"></span>' : ''}
+      ${style === 'box' ? '<span class="fk-lid"></span><span class="fk-plate"></span>' : ''}
+      <div class="fk-cover">
+        <span class="fk-emo">${esc(f.emoji || '📔')}</span>
+        <b class="fk-name">${esc(f.name)}</b>
+        <small class="fk-cnt">${esc(countLbl)}</small>
+      </div>
+    </div>
+  </button>`;
+}
+
+function noteCardHtml(n) {
+  const pages = Store.notePages(n);
+  const snippet = textOf(n.html).slice(0, 80);
+  const sel = selectedNotes.has(n.id);
+  const metaParts = [];
+  if (n.date) metaParts.push(fmtShort(n.date));
+  if (pages.length > 1) metaParts.push(`${pages.length} pages`);
+  if (!metaParts.length) metaParts.push('Note');
+  return `<button class="card${sel ? ' picking-on' : ''}" data-id="${n.id}">
+    ${selectMode ? `<span class="pick-chk">${sel ? ic('check') : ''}</span>` : ''}
+    ${previewHtml(n)}
+    <span class="card-meta"><b>${esc(n.title || snippet || 'Untitled')}</b>
+    <small>${esc(metaParts.join(' · '))}</small></span></button>`;
+}
+
+function renderNotebookSpread(folder, notes) {
+  const viewer = $('#notebookViewer');
+  if (!notes.length) {
+    viewer.innerHTML = `<div class="nb-spread nb-empty-book" style="--fc:${esc(folder.color || '#2d5a3b')}">
+      <div class="nb-spine"></div>
+      <div class="nb-sheet">
+        <span class="nb-emo">${esc(folder.emoji || '📔')}</span>
+        <h3>${esc(folder.name)}</h3>
+        <p>This notebook has no pages yet. Write a new page or add existing notes.</p>
+        <div class="nb-empty-acts">
+          <button class="btn primary small-btn" data-nb="new">${ic('plus')} New page</button>
+          <button class="btn ghost small-btn" data-nb="add-existing">${ic('folderPlus')} Add existing</button>
+        </div>
+      </div>
+    </div>`;
+    return;
+  }
+
+  nbPageIdx = Math.max(0, Math.min(nbPageIdx, notes.length - 1));
+  const cur = notes[nbPageIdx];
+  const pages = Store.notePages(cur);
+  viewer.innerHTML = `
+    <div class="nb-stage" id="nbStage">
+      <div class="nb-spread" style="--fc:${esc(folder.color || '#2d5a3b')}">
+        <div class="nb-spine"></div>
+        <div class="nb-sheet" data-open-note="${cur.id}">
+          <div class="nb-sheet-top">
+            <span class="nb-pg-num">Page ${nbPageIdx + 1} of ${notes.length}${pages.length > 1 ? ` · ${pages.length} sheets` : ''}</span>
+            <span class="nb-pg-date">${cur.date ? esc(fmtShort(cur.date)) : 'Tap page to write'}</span>
+          </div>
+          <div class="nb-sheet-pv">${previewHtml(cur)}</div>
+          <div class="nb-sheet-foot">
+            <b>${esc(cur.title || textOf(cur.html).slice(0, 48) || 'Untitled page')}</b>
+            <span class="nb-open-hint">Open &amp; edit →</span>
+          </div>
+        </div>
+        <div class="nb-stack-edge"></div>
+      </div>
+    </div>
+    <div class="nb-nav">
+      <button class="btn ghost small-btn" data-nb="prev" ${nbPageIdx <= 0 ? 'disabled' : ''}>${ic('chevl')} Prev page</button>
+      <div class="nb-dots">${notes.slice(0, 9).map((_, i) => `<i class="${i === nbPageIdx ? 'on' : ''}" data-nb-goto="${i}"></i>`).join('')}</div>
+      <button class="btn ghost small-btn" data-nb="next" ${nbPageIdx >= notes.length - 1 ? 'disabled' : ''}>Next page ${ic('chevr')}</button>
+    </div>`;
+  hydratePreviews(viewer);
+}
+
+function flipNotebookPage(dir) {
+  const folder = Store.folderById(activeFolderId);
+  if (!folder) return;
+  const notes = folderNotes(folder.id);
+  const next = nbPageIdx + dir;
+  if (next < 0 || next >= notes.length) return;
+  const stage = $('#nbStage');
+  if (stage && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    const spread = stage.querySelector('.nb-spread');
+    if (spread) {
+      const leaf = spread.cloneNode(true);
+      leaf.classList.add('nb-flip-leaf', dir > 0 ? 'flip-next' : 'flip-prev');
+      stage.appendChild(leaf);
+      setTimeout(() => leaf.remove(), 380);
+    }
+  }
+  nbPageIdx = next;
+  renderNotebookSpread(folder, notes);
+}
+
+function folderNotes(fid) {
+  const q = query.trim().toLowerCase();
+  return S.notes
+    .filter(n => n.folderId === fid)
+    .filter(n => !q || noteSearchText(n).includes(q))
+    .sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || b.updated - a.updated);
+}
+
 function renderNotes() {
   updateSyncDot();
-  $('#noteChips').innerHTML = chipsHtml(noteFilter);
   const q = query.trim().toLowerCase();
-  const list = S.notes
-    .filter(n => noteFilter === 'all' || n.calendarId === noteFilter)
-    .filter(n => !q || `${n.title} ${textOf(n.html)}`.toLowerCase().includes(q))
-    .sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || b.updated - a.updated);
+  const folder = activeFolderId ? Store.folderById(activeFolderId) : null;
+  const backBtn = $('#folderBackBtn');
+  const titleEl = $('#homeTitle');
+  const banner = $('#folderBanner');
+  const shelf = $('#folderShelf');
+  const nbViewer = $('#notebookViewer');
+  const secHead = $('#notesSectionHead');
   const grid = $('#noteGrid');
-  grid.innerHTML = list.map(n => {
-    const c = Store.calById(n.calendarId);
-    const snippet = textOf(n.html).slice(0, 80);
-    return `<button class="card" data-id="${n.id}">
-      ${previewHtml(n)}
-      <span class="card-meta"><b>${esc(n.title || snippet || 'Untitled')}</b>
-      <small><i class="dot" style="background:${esc(c ? c.color : '#888')}"></i>${esc(c ? c.name : '')}${n.date ? ` · ${fmtShort(n.date)}` : ''}</small></span></button>`;
-  }).join('');
-  $('#notesEmpty').hidden = list.length > 0;
-  $('#notesEmpty').innerHTML = q ? `<p>No notes match “${esc(query)}”.</p>` : `<p>No notes here yet.</p><button class="btn primary" data-new>${ic('plus')} Write one</button>`;
+  const empty = $('#notesEmpty');
+  const newFolderBtn = $('#newFolderBtn');
+
+  backBtn.hidden = !folder;
+  newFolderBtn.hidden = !!folder;
+  titleEl.textContent = folder ? folder.name : 'Notes';
+
+  if (folder) {
+    // Inside a Group / Folder / Notebook
+    shelf.hidden = true;
+    secHead.hidden = true;
+    const styleDef = FOLDER_STYLES.find(s => s.id === (folder.style || 'notebook')) || FOLDER_STYLES[0];
+    const list = folderNotes(folder.id);
+    const isNb = (folder.style || 'notebook') === 'notebook';
+
+    banner.hidden = false;
+    banner.style.setProperty('--fc', folder.color || '#2d5a3b');
+    banner.innerHTML = `
+      <div class="fb-left">
+        <span class="fb-emo">${esc(folder.emoji || '📔')}</span>
+        <div>
+          <b>${esc(styleDef.name)}</b>
+          <small>${list.length} ${isNb ? (list.length === 1 ? 'page' : 'pages') : (list.length === 1 ? 'note' : 'notes')}</small>
+        </div>
+      </div>
+      <div class="fb-acts">
+        ${isNb ? `<button class="fb-pill" data-fb="toggle-view" title="Switch page / grid view">${ic(nbViewMode === 'pages' ? 'grid' : 'book')}<span>${nbViewMode === 'pages' ? 'Grid' : 'Pages'}</span></button>` : ''}
+        <button class="fb-pill" data-fb="add-notes">${ic('plus')}<span>Add</span></button>
+        <button class="fb-pill" data-fb="edit">${ic('sliders')}<span>Look</span></button>
+      </div>`;
+
+    if (isNb && nbViewMode === 'pages') {
+      nbViewer.hidden = false;
+      grid.hidden = true;
+      empty.hidden = true;
+      renderNotebookSpread(folder, list);
+    } else {
+      nbViewer.hidden = true;
+      grid.hidden = false;
+      grid.innerHTML = list.map(noteCardHtml).join('');
+      empty.hidden = list.length > 0;
+      empty.innerHTML = q
+        ? `<p>No notes match “${esc(query)}”.</p>`
+        : `<p>No notes in “${esc(folder.name)}” yet.</p><div class="empty-acts"><button class="btn primary" data-new>${ic('plus')} New note</button><button class="btn ghost" data-add-existing>${ic('folderPlus')} Add existing</button></div>`;
+      hydratePreviews(grid);
+    }
+    return;
+  }
+
+  // Root Notes Home
+  banner.hidden = true;
+  nbViewer.hidden = true;
+  grid.hidden = false;
+
+  const folders = S.folders.filter(f => !q || f.name.toLowerCase().includes(q));
+  const looseNotes = S.notes
+    .filter(n => (q ? true : !n.folderId || !Store.folderById(n.folderId)))
+    .filter(n => !q || noteSearchText(n).includes(q))
+    .sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || b.updated - a.updated);
+
+  if (folders.length || (!q && S.notes.length > 0)) {
+    shelf.hidden = false;
+    shelf.innerHTML = `
+      <div class="sec-head">
+        <span>Notebooks &amp; Groups</span>
+        <button class="sec-act" data-new-folder>${ic('plus')} New group</button>
+      </div>
+      ${folders.length
+        ? `<div class="folder-grid">${folders.map(folderCardHtml).join('')}</div>`
+        : `<button class="folder-cta" data-new-folder>
+            <span class="fcta-ic">📖</span>
+            <span><b>Group your notes into a Notebook or Folder</b><small>Pick Notebook, Folder, Binder, Letter Pouch or Keepsake Box</small></span>
+            ${ic('chevr')}
+          </button>`}`;
+  } else {
+    shelf.hidden = true;
+  }
+
+  secHead.hidden = looseNotes.length === 0 || !!q;
+  const gBtn = $('#groupSelectBtn');
+  if (gBtn) gBtn.textContent = selectMode ? 'Done' : 'Group notes';
+
+  grid.innerHTML = looseNotes.map(noteCardHtml).join('');
+  empty.hidden = looseNotes.length > 0 || folders.length > 0;
+  empty.innerHTML = q
+    ? `<p>No notes match “${esc(query)}”.</p>`
+    : `<p>No notes here yet.</p><button class="btn primary" data-new>${ic('plus')} Write one</button>`;
   hydratePreviews(grid);
+  updateSelectBar();
+}
+
+function exitSelectMode() {
+  selectMode = false;
+  selectedNotes.clear();
+  updateSelectBar();
+}
+
+function updateSelectBar() {
+  const bar = $('#selectBar');
+  if (!bar) return;
+  bar.hidden = !selectMode;
+  document.body.classList.toggle('selecting', selectMode);
+  $('#selectCount').textContent = `${selectedNotes.size} selected`;
+  $('#selectGroupBtn').disabled = selectedNotes.size === 0;
 }
 
 function bindHome() {
-  $('#fab').addEventListener('click', () => createNote(noteFilter !== 'all' ? { calendarId: noteFilter } : {}));
-  $('#notesEmpty').addEventListener('click', e => { if (e.target.closest('[data-new]')) $('#fab').click(); });
-  $('#noteGrid').addEventListener('click', e => { const c = e.target.closest('.card'); if (c) openNote(c.dataset.id); });
-  $('#noteGrid').addEventListener('contextmenu', e => { const c = e.target.closest('.card'); if (c) { e.preventDefault(); noteMenu(c.dataset.id); } });
-  longPress($('#noteGrid'), '.card', el => noteMenu(el.dataset.id));
-  $('#noteChips').addEventListener('click', e => {
-    const b = e.target.closest('[data-chip]');
-    if (!b) return;
-    noteFilter = b.dataset.chip;
-    Store.setKv('noteFilter', noteFilter);
-    renderNotes();
-  });
+  $('#fab').addEventListener('click', () => createNote());
+  $('#folderBackBtn').addEventListener('click', () => { location.replace('#notes'); });
+  $('#newFolderBtn').addEventListener('click', () => folderForm(null));
+  $('#themeBtn').addEventListener('click', () => Themes.openThemeSheet(() => renderNotes()));
+  $('#skyPill').addEventListener('click', () => Themes.openThemeSheet(() => {
+    if (document.body.dataset.tab === 'calendar') renderCalendar(); else renderNotes();
+  }));
   const syncBtn = $('#syncBtn');
   if (syncBtn) syncBtn.addEventListener('click', () => Sync.openSyncSheet(refreshAfterSync));
+
   $('#searchBtn').addEventListener('click', () => {
     const bar = $('#searchBar');
     bar.hidden = !bar.hidden;
     if (!bar.hidden) $('#searchIn').focus(); else { query = ''; $('#searchIn').value = ''; renderNotes(); }
   });
   $('#searchIn').addEventListener('input', e => { query = e.target.value; renderNotes(); });
-  for (const b of $$('.tabbar button')) b.addEventListener('click', () => location.replace(`#${b.dataset.tab}`));
+
+  $('#folderShelf').addEventListener('click', e => {
+    if (e.target.closest('[data-new-folder]')) { folderForm(null); return; }
+    const fc = e.target.closest('[data-fid]');
+    if (fc) openFolder(fc.dataset.fid);
+  });
+  $('#folderShelf').addEventListener('contextmenu', e => {
+    const fc = e.target.closest('[data-fid]');
+    if (fc) { e.preventDefault(); folderMenu(fc.dataset.fid); }
+  });
+  longPress($('#folderShelf'), '.folder-card', el => folderMenu(el.dataset.fid));
+
+  $('#folderBanner').addEventListener('click', e => {
+    const b = e.target.closest('[data-fb]');
+    if (!b || !activeFolderId) return;
+    const f = Store.folderById(activeFolderId);
+    if (!f) return;
+    if (b.dataset.fb === 'toggle-view') {
+      nbViewMode = nbViewMode === 'pages' ? 'grid' : 'pages';
+      renderNotes();
+    } else if (b.dataset.fb === 'edit') {
+      folderForm(f);
+    } else if (b.dataset.fb === 'add-notes') {
+      addNotesToFolderSheet(f);
+    }
+  });
+
+  $('#notebookViewer').addEventListener('click', e => {
+    const nav = e.target.closest('[data-nb]');
+    if (nav) {
+      const a = nav.dataset.nb;
+      if (a === 'prev') flipNotebookPage(-1);
+      else if (a === 'next') flipNotebookPage(1);
+      else if (a === 'new') createNote();
+      else if (a === 'add-existing') { const f = Store.folderById(activeFolderId); if (f) addNotesToFolderSheet(f); }
+      return;
+    }
+    const dot = e.target.closest('[data-nb-goto]');
+    if (dot) {
+      const target = +dot.dataset.nbGoto;
+      if (target !== nbPageIdx) flipNotebookPage(target > nbPageIdx ? (target - nbPageIdx) : (target - nbPageIdx));
+      return;
+    }
+    const open = e.target.closest('[data-open-note]');
+    if (open) openNote(open.dataset.openNote);
+  });
+
+  $('#groupSelectBtn').addEventListener('click', () => {
+    if (selectMode) exitSelectMode(); else selectMode = true;
+    renderNotes();
+  });
+  $('#selectCancel').addEventListener('click', () => { exitSelectMode(); renderNotes(); });
+  $('#selectGroupBtn').addEventListener('click', () => {
+    if (!selectedNotes.size) return;
+    groupSelectedSheet([...selectedNotes]);
+  });
+
+  $('#notesEmpty').addEventListener('click', e => {
+    if (e.target.closest('[data-new]')) createNote();
+    if (e.target.closest('[data-add-existing]')) {
+      const f = Store.folderById(activeFolderId);
+      if (f) addNotesToFolderSheet(f);
+    }
+  });
+
+  $('#noteGrid').addEventListener('click', e => {
+    const c = e.target.closest('.card');
+    if (!c) return;
+    if (selectMode) {
+      const id = c.dataset.id;
+      if (selectedNotes.has(id)) selectedNotes.delete(id); else selectedNotes.add(id);
+      renderNotes();
+      return;
+    }
+    openNote(c.dataset.id);
+  });
+  $('#noteGrid').addEventListener('contextmenu', e => {
+    const c = e.target.closest('.card');
+    if (c && !selectMode) { e.preventDefault(); noteMenu(c.dataset.id); }
+  });
+  longPress($('#noteGrid'), '.card', el => { if (!selectMode) noteMenu(el.dataset.id); });
+
+  for (const b of $$('.tabbar button')) {
+    b.addEventListener('click', () => {
+      exitSelectMode();
+      location.replace(`#${b.dataset.tab}`);
+    });
+  }
 }
 
 function longPress(root, sel, cb) {
@@ -240,12 +588,212 @@ function longPress(root, sel, cb) {
   root.addEventListener('click', e => { if (fired) { e.stopPropagation(); e.preventDefault(); fired = false; } }, true);
 }
 
+/* ====================================================================== */
+/* folder sheets & note grouping                                          */
+/* ====================================================================== */
+
+function folderForm(folder, { initialNoteIds = [], onSaved } = {}) {
+  const editing = !!folder;
+  let style = folder ? (folder.style || 'notebook') : 'notebook';
+  let color = folder ? (folder.color || FOLDER_COLORS[0]) : FOLDER_COLORS[S.folders.length % FOLDER_COLORS.length];
+  let emoji = folder ? (folder.emoji || '📔') : FOLDER_EMOJI[S.folders.length % FOLDER_EMOJI.length];
+
+  const s = UI.openSheet({
+    title: editing ? 'Customize group' : 'New group / notebook',
+    cls: 'tall',
+    html: `<form class="cal-form" autocomplete="off">
+      <div class="ff-preview-wrap" id="ffPreview"></div>
+      <label class="field"><span>Name</span><input id="ffName" maxlength="40" placeholder="e.g. Travel Diary, Poetry, Recipes" value="${esc(folder ? folder.name : '')}" required></label>
+      <div class="flabel">Look</div>
+      <div class="fstyle-grid" id="ffStyle">
+        ${FOLDER_STYLES.map(st => `<button type="button" class="fstyle-opt${st.id === style ? ' on' : ''}" data-st="${st.id}"><span>${st.icon}</span><b>${esc(st.name)}</b><small>${esc(st.desc)}</small></button>`).join('')}
+      </div>
+      <div class="flabel">Cover colour</div>
+      <div class="swatches" id="ffCol">${FOLDER_COLORS.map(c => `<button type="button" class="sw${c === color ? ' on' : ''}" data-c="${c}" style="--c:${c}" aria-label="${c}"></button>`).join('')}</div>
+      <div class="flabel">Emblem</div>
+      <div class="emo-grid small" id="ffEmo">${FOLDER_EMOJI.map(x => `<button type="button" data-e="${x}" class="${x === emoji ? 'on' : ''}">${x}</button>`).join('')}</div>
+      <div class="dlg-actions">
+        ${editing ? `<button type="button" class="btn danger ghost" data-del>${ic('trash')} Delete</button>` : ''}
+        <button class="btn primary" type="submit">${editing ? 'Save look' : 'Create group'}</button>
+      </div>
+    </form>`,
+  });
+
+  const form = s.body.querySelector('form');
+  const drawPreview = () => {
+    const name = form.querySelector('#ffName').value.trim() || 'My Notebook';
+    form.querySelector('#ffPreview').innerHTML = folderCardHtml({ id: 'prev', name, style, color, emoji });
+  };
+  drawPreview();
+
+  form.querySelector('#ffName').addEventListener('input', drawPreview);
+  form.addEventListener('click', async e => {
+    const sb = e.target.closest('[data-st]');
+    if (sb) { style = sb.dataset.st; for (const b of $$('[data-st]', form)) b.classList.toggle('on', b === sb); drawPreview(); return; }
+    const cb = e.target.closest('[data-c]');
+    if (cb) { color = cb.dataset.c; for (const b of $$('[data-c]', form)) b.classList.toggle('on', b === cb); drawPreview(); return; }
+    const eb = e.target.closest('[data-e]');
+    if (eb) { emoji = eb.dataset.e; for (const b of $$('[data-e]', form)) b.classList.toggle('on', b === eb); drawPreview(); return; }
+    if (e.target.closest('[data-del]')) {
+      await s.close();
+      const count = S.notes.filter(n => n.folderId === folder.id).length;
+      if (!(await UI.confirmDialog(`Delete “${folder.name}”?`, { detail: count ? `Its ${count} note${count > 1 ? 's' : ''} will stay safe as loose notes.` : 'This group is empty.' }))) return;
+      await Store.deleteFolder(folder.id, { deleteNotes: false });
+      if (activeFolderId === folder.id) { activeFolderId = null; location.replace('#notes'); }
+      UI.toast('Group removed');
+      renderNotes();
+    }
+  });
+
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    const name = form.querySelector('#ffName').value.trim();
+    if (!name) return;
+    const f = editing
+      ? { ...folder, name, style, color, emoji }
+      : { id: uid(), name, style, color, emoji, order: S.folders.length, created: Date.now() };
+    await Store.saveFolder(f);
+    for (const nid of initialNoteIds) {
+      const n = Store.noteById(nid);
+      if (n) await Store.saveNote({ ...n, folderId: f.id });
+    }
+    await s.close();
+    if (editing && activeFolderId === f.id && style === 'notebook') nbViewMode = 'pages';
+    UI.toast(editing ? 'Group updated' : `Created “${name}”`);
+    onSaved && onSaved(f);
+    renderNotes();
+  });
+  if (!editing) setTimeout(() => form.querySelector('#ffName').focus(), 250);
+}
+
+function folderMenu(fid) {
+  const f = Store.folderById(fid);
+  if (!f) return;
+  const s = UI.openSheet({
+    title: f.name,
+    html: `<div class="menu">
+      <button data-m="open">${ic('book')}<span>Open</span></button>
+      <button data-m="edit">${ic('sliders')}<span>Customize look</span></button>
+      <button data-m="add">${ic('folderPlus')}<span>Add existing notes</span></button>
+      <button data-m="del" class="danger">${ic('trash')}<span>Delete group</span></button>
+    </div>`,
+  });
+  s.body.addEventListener('click', async e => {
+    const b = e.target.closest('[data-m]');
+    if (!b) return;
+    await s.close();
+    if (b.dataset.m === 'open') openFolder(f.id);
+    if (b.dataset.m === 'edit') folderForm(f);
+    if (b.dataset.m === 'add') addNotesToFolderSheet(f);
+    if (b.dataset.m === 'del') {
+      const count = S.notes.filter(n => n.folderId === f.id).length;
+      if (!(await UI.confirmDialog(`Delete “${f.name}”?`, { detail: count ? `Its ${count} note${count > 1 ? 's' : ''} will stay safe as loose notes.` : 'This group is empty.' }))) return;
+      await Store.deleteFolder(f.id, { deleteNotes: false });
+      UI.toast('Group removed');
+      renderNotes();
+    }
+  });
+}
+
+function addNotesToFolderSheet(folder) {
+  const list = S.notes.filter(n => n.folderId !== folder.id).sort((a, b) => b.updated - a.updated);
+  const picked = new Set();
+  const s = UI.openSheet({
+    title: `Add notes to ${folder.name}`,
+    cls: 'tall',
+    html: list.length
+      ? `<div class="pick-list" id="addNoteList">${list.map(n => `
+          <button class="pick" data-id="${n.id}">
+            <span class="pick-box"></span>
+            <span><b>${esc(n.title || textOf(n.html).slice(0, 44) || 'Untitled')}</b>
+            <small>${n.folderId && Store.folderById(n.folderId) ? `Currently in ${esc(Store.folderById(n.folderId).name)}` : 'Loose note'}</small></span>
+          </button>`).join('')}</div>
+        <div class="dlg-actions"><button class="btn primary" id="addNotesConfirm" disabled>Add selected</button></div>`
+      : '<p class="day-empty">All your notes are already in this group.</p>',
+  });
+  const btn = s.body.querySelector('#addNotesConfirm');
+  s.body.addEventListener('click', async e => {
+    const p = e.target.closest('[data-id]');
+    if (p) {
+      const id = p.dataset.id;
+      if (picked.has(id)) picked.delete(id); else picked.add(id);
+      p.classList.toggle('on', picked.has(id));
+      if (btn) { btn.disabled = !picked.size; btn.textContent = picked.size ? `Add ${picked.size} note${picked.size > 1 ? 's' : ''}` : 'Add selected'; }
+      return;
+    }
+    if (e.target.closest('#addNotesConfirm') && picked.size) {
+      for (const id of picked) {
+        const n = Store.noteById(id);
+        if (n) await Store.saveNote({ ...n, folderId: folder.id });
+      }
+      await s.close();
+      UI.toast(`Added to ${folder.name}`);
+      renderNotes();
+    }
+  });
+}
+
+function groupSelectedSheet(noteIds) {
+  const s = UI.openSheet({
+    title: `Group ${noteIds.length} note${noteIds.length > 1 ? 's' : ''}`,
+    html: `<div class="cal-list">
+      ${S.folders.map(f => `<button class="cal-row" data-fid="${f.id}"><span class="cal-emo" style="--c:${esc(f.color)}">${esc(f.emoji || '📔')}</span><span>${esc(f.name)}</span></button>`).join('')}
+      <button class="cal-row add" data-fid="new"><span class="cal-emo">${ic('plus')}</span><span>Create new group / notebook</span></button>
+    </div>`,
+  });
+  s.body.addEventListener('click', async e => {
+    const b = e.target.closest('[data-fid]');
+    if (!b) return;
+    await s.close();
+    if (b.dataset.fid === 'new') {
+      folderForm(null, { initialNoteIds: noteIds, onSaved: () => { exitSelectMode(); renderNotes(); } });
+      return;
+    }
+    const f = Store.folderById(b.dataset.fid);
+    if (!f) return;
+    for (const id of noteIds) {
+      const n = Store.noteById(id);
+      if (n) await Store.saveNote({ ...n, folderId: f.id });
+    }
+    exitSelectMode();
+    UI.toast(`Moved to ${f.name}`);
+    renderNotes();
+  });
+}
+
+function moveNoteSheet(noteId) {
+  const n = Store.noteById(noteId);
+  if (!n) return;
+  const s = UI.openSheet({
+    title: 'Move to group',
+    html: `<div class="cal-list">
+      ${n.folderId ? `<button class="cal-row" data-fid="none"><span class="cal-emo">📄</span><span>Remove from group (loose note)</span></button>` : ''}
+      ${S.folders.map(f => `<button class="cal-row${f.id === n.folderId ? ' on' : ''}" data-fid="${f.id}"><span class="cal-emo" style="--c:${esc(f.color)}">${esc(f.emoji || '📔')}</span><span>${esc(f.name)}</span>${f.id === n.folderId ? ic('check') : ''}</button>`).join('')}
+      <button class="cal-row add" data-fid="new"><span class="cal-emo">${ic('plus')}</span><span>New group / notebook</span></button>
+    </div>`,
+  });
+  s.body.addEventListener('click', async e => {
+    const b = e.target.closest('[data-fid]');
+    if (!b) return;
+    await s.close();
+    if (b.dataset.fid === 'new') {
+      folderForm(null, { initialNoteIds: [noteId] });
+      return;
+    }
+    const fid = b.dataset.fid === 'none' ? null : b.dataset.fid;
+    await Store.saveNote({ ...n, folderId: fid });
+    UI.toast(fid ? `Moved to ${Store.folderById(fid).name}` : 'Removed from group');
+    refresh();
+  });
+}
+
 function noteMenu(id) {
   const n = Store.noteById(id);
   if (!n) return;
   const s = UI.openSheet({
     title: n.title || 'Untitled',
     html: `<div class="menu">
+      <button data-m="move">${ic('folder')}<span>${n.folderId ? 'Change group / folder' : 'Move to group / notebook'}</span></button>
       <button data-m="pin">${ic('pin')}<span>${n.pinned ? 'Unpin' : 'Pin to top'}</span></button>
       <button data-m="dup">${ic('copy')}<span>Duplicate</span></button>
       <button data-m="del" class="danger">${ic('trash')}<span>Delete</span></button></div>`,
@@ -254,6 +802,7 @@ function noteMenu(id) {
     const b = e.target.closest('[data-m]');
     if (!b) return;
     await s.close();
+    if (b.dataset.m === 'move') { moveNoteSheet(id); return; }
     if (b.dataset.m === 'pin') await Store.saveNote({ ...n, pinned: !n.pinned });
     if (b.dataset.m === 'dup') await Store.saveNote({ ...n, id: uid(), title: n.title ? `${n.title} (copy)` : '', created: Date.now(), updated: Date.now(), pinned: false });
     if (b.dataset.m === 'del') {
@@ -268,10 +817,44 @@ function noteMenu(id) {
 function refresh() { if (document.body.dataset.tab === 'calendar') renderCalendar(); else renderNotes(); }
 
 /* ====================================================================== */
-/* calendar                                                               */
+/* calendar + 3D page flip animation                                      */
 /* ====================================================================== */
 
+function chipsHtml(active, { addBtn = false, editActive = false } = {}) {
+  return `<button class="chip${active === 'all' ? ' on' : ''}" data-chip="all">All</button>` +
+    S.calendars.map(c => `<button class="chip${active === c.id ? ' on' : ''}" data-chip="${c.id}" style="--c:${esc(c.color)}"><span class="chip-emo">${esc(c.emoji)}</span>${esc(c.name)}${editActive && active === c.id ? `<span class="chip-edit" data-edit="${c.id}" aria-label="Edit calendar">${ic('edit')}</span>` : ''}</button>`).join('') +
+    (addBtn ? `<button class="chip add" data-chip="new">${ic('plus')}New calendar</button>` : '');
+}
+
 function calNotes() { return S.notes.filter(n => n.date && (calSel === 'all' || n.calendarId === calSel)); }
+
+let flipBusy = false;
+function animateMonthFlip(dir, updateFn) {
+  const stage = $('#calStage');
+  const card = $('#calCard');
+  if (!stage || !card || flipBusy || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    updateFn();
+    return;
+  }
+  flipBusy = true;
+  // Snapshot the outgoing month page as a 3D turning leaf
+  const leaf = card.cloneNode(true);
+  leaf.removeAttribute('id');
+  leaf.classList.add('cal-flip-leaf', dir > 0 ? 'flip-next' : 'flip-prev');
+  leaf.setAttribute('aria-hidden', 'true');
+  stage.appendChild(leaf);
+
+  // Render the new month underneath immediately so it is revealed as the old page turns away
+  updateFn();
+  card.classList.add('cal-reveal', dir > 0 ? 'reveal-next' : 'reveal-prev');
+
+  const cleanup = () => {
+    leaf.remove();
+    card.classList.remove('cal-reveal', 'reveal-next', 'reveal-prev');
+    flipBusy = false;
+  };
+  setTimeout(cleanup, 460);
+}
 
 function renderCalendar() {
   $('#calChips').innerHTML = chipsHtml(calSel, { addBtn: true, editActive: true });
@@ -284,7 +867,8 @@ function renderCalendar() {
   }
   $('#calGrid').innerHTML = monthGridHtml(calY, calM, { selected: calDay, marks });
   const active = calSel === 'all' ? null : Store.calById(calSel);
-  $('#calView').style.setProperty('--accent', active ? active.color : '#c49a0a');
+  if (active) $('#calView').style.setProperty('--accent', active.color);
+  else $('#calView').style.removeProperty('--accent');
   renderDay();
 }
 
@@ -304,6 +888,7 @@ function renderDay() {
 
 function bindCalendar() {
   $('#calDow').innerHTML = dowHtml();
+  $('#calThemeBtn').addEventListener('click', () => Themes.openThemeSheet(() => renderCalendar()));
   $('#calChips').addEventListener('click', e => {
     const ed = e.target.closest('[data-edit]');
     if (ed) { e.stopPropagation(); calendarForm(Store.calById(ed.dataset.edit), () => renderCalendar()); return; }
@@ -322,13 +907,27 @@ function bindCalendar() {
     const notes = calNotes().filter(n => n.date === calDay);
     if (notes.length) $('#dayPanel').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   });
-  const shift = d => { calM += d; if (calM < 0) { calM = 11; calY--; } if (calM > 11) { calM = 0; calY++; } renderCalendar(); };
+  const shift = d => {
+    animateMonthFlip(d, () => {
+      calM += d;
+      if (calM < 0) { calM = 11; calY--; }
+      if (calM > 11) { calM = 0; calY++; }
+      renderCalendar();
+    });
+  };
   $('#prevM').addEventListener('click', () => shift(-1));
   $('#nextM').addEventListener('click', () => shift(1));
-  $('#todayBtn').addEventListener('click', () => { const t = new Date(); calY = t.getFullYear(); calM = t.getMonth(); calDay = today(); renderCalendar(); });
+  $('#todayBtn').addEventListener('click', () => {
+    const t = new Date();
+    const ty = t.getFullYear(), tm = t.getMonth();
+    const curVal = calY * 12 + calM, tgtVal = ty * 12 + tm;
+    const apply = () => { calY = ty; calM = tm; calDay = today(); renderCalendar(); };
+    if (curVal !== tgtVal) animateMonthFlip(tgtVal > curVal ? 1 : -1, apply);
+    else apply();
+  });
   $('#monthBtn').addEventListener('click', monthPicker);
 
-  // Swipe the month grid left/right.
+  // Swipe the month grid left/right with 3D page flip
   let sx = null, sy = 0;
   const grid = $('#calGrid');
   grid.addEventListener('pointerdown', e => { sx = e.clientX; sy = e.clientY; });
@@ -365,7 +964,12 @@ function monthPicker() {
     const yb = e.target.closest('[data-y]');
     if (yb) { y += +yb.dataset.y; draw(); return; }
     const mb = e.target.closest('[data-m]');
-    if (mb) { calY = y; calM = +mb.dataset.m; s.close(); renderCalendar(); }
+    if (mb) {
+      const targetM = +mb.dataset.m;
+      const dir = (y * 12 + targetM) >= (calY * 12 + calM) ? 1 : -1;
+      s.close();
+      animateMonthFlip(dir, () => { calY = y; calM = targetM; renderCalendar(); });
+    }
   });
 }
 
@@ -422,7 +1026,6 @@ function calendarForm(cal, done) {
       if (!(await UI.confirmDialog(`Delete “${cal.name}”?`, { detail: count ? `Its ${count} note${count > 1 ? 's' : ''} will move to “${other.name}”.` : 'It has no notes.' }))) return;
       await Store.deleteCalendar(cal.id);
       if (calSel === cal.id) { calSel = 'all'; Store.setKv('calSel', 'all'); }
-      if (noteFilter === cal.id) { noteFilter = 'all'; Store.setKv('noteFilter', 'all'); }
       refresh();
     }
   });

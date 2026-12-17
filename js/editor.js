@@ -1,19 +1,24 @@
-// The note editor: rich text, a drawing layer with zoom/rotate, stickers & photos, backgrounds, undo.
-import { $, $$, uid, clamp, debounce, esc, ic, fmtEdited, fmtShort, sanitize, MONTHS, MON, ymd, parseYmd, today } from './util.js';
+// The note editor: rich text, multi-page notes, drawing layer with zoom/rotate, stickers & photos,
+// customizable pull-up pencil case, draggable Undo/Redo/Save circle, Simple Mode, and SkyMood note themes.
+import { $, $$, uid, clamp, debounce, esc, ic, fmtEdited, fmtShort, sanitize, MONTHS, today, parseYmd } from './util.js';
 import * as Ink from './ink.js';
-import { BGS, PHOTO, bgById, paintBg } from './backgrounds.js';
+import { BGS, bgById, paintBg } from './backgrounds.js';
 import { STICKERS, stickerById, EMOJI } from './stickers.js';
 import { FONTS, SIZE_MIN, SIZE_MAX, SIZE_PRESETS, TEXT_COLORS, HIGHLIGHTS, PEN_COLORS } from './fonts.js';
 import { monthGridHtml, dowHtml } from './calgrid.js';
 import * as UI from './ui.js';
 import * as Store from './store.js';
+import * as SkyMood from './skymood.js';
+import * as PC from './pencilcase.js';
 
-const PAGE_W = 400;          // logical page width; everything on a note lives in these units
-const BASE_SIZE = 18;        // default body text size
+const PAGE_W = 400;
+const BASE_SIZE = 18;
 const E = {};
-let api = {};                // { onClose(note), onDelete(id), onNewCalendar() }
+let api = {};
 
 let note = null;
+let pages = [];
+let pageIdx = 0;
 let mode = 'type';           // 'type' | 'draw' | 'arrange'
 let s0 = 1, offX = 0, pageH = 1000;
 let view = { z: 1, r: 0, x: 0, y: 0 };
@@ -27,6 +32,9 @@ let panel = '';              // '' | 'fmt' | 'color'
 let fmtScope = 'text';
 let colorTarget = 'color';   // 'color' | 'backgroundColor'
 let hist = [], hi = -1, textDirty = false;
+let pcOpen = false;
+let simpleExpanded = false;
+let orbPos = null;
 
 const pen = Object.assign({
   tool: 'pen',
@@ -35,7 +43,10 @@ const pen = Object.assign({
   fingerDraw: true,
 }, Store.getKv('pen', {}));
 const savePen = debounce(() => Store.setKv('pen', pen), 400);
-const save = debounce(() => note && Store.saveNote(note), 450);
+const save = debounce(() => {
+  if (!note) return;
+  Store.saveNote(buildSavedNote());
+}, 450);
 const textCommit = debounce(() => { if (textDirty) { textDirty = false; pushHist(); } }, 700);
 
 /* ====================================================================== */
@@ -46,9 +57,13 @@ const TEMPLATE = `
 <div id="edBg"></div>
 <div id="scroller"><div id="sizer"><div id="world">
   <div id="page" class="npage">
-    <div class="meta"><span id="edited"></span><button id="calChip" class="cal-chip"><i class="dot"></i><span></span>${ic('chevd')}</button></div>
-    <div class="title-row"><div id="title" class="title" contenteditable="true" spellcheck="true" data-ph="Title" enterkeyhint="next"></div>
-      <button id="dateBtn" class="date-btn" aria-label="Attach to a date">${ic('cal')}<span></span></button></div>
+    <div class="meta">
+      <span id="edited"></span>
+      <button id="datePill" class="date-pill" hidden aria-label="Linked date">${ic('cal')}<span></span></button>
+    </div>
+    <div class="title-row">
+      <div id="title" class="title" contenteditable="true" spellcheck="true" data-ph="Title" enterkeyhint="next"></div>
+    </div>
     <div class="rule"></div>
     <div id="body" class="body" contenteditable="true" spellcheck="true" data-ph="Please enter content here..."></div>
   </div>
@@ -58,12 +73,20 @@ const TEMPLATE = `
     <button class="h h-scale" aria-label="Resize and rotate">${ic('rotr')}</button></div>
 </div></div></div>
 <canvas id="ink"></canvas>
+
 <header class="ed-top">
   <button id="edBack" class="icon-btn" aria-label="Back">${ic('back')}</button>
   <div class="sp"></div>
-  <button id="edPin" class="icon-btn" aria-label="Pin">${ic('pin')}</button>
+  <div class="page-ctrl" id="pageCtrl">
+    <button class="pg-nav" id="pgPrev" aria-label="Previous page" hidden>${ic('chevl')}</button>
+    <button class="pg-ind" id="pgInd" aria-label="Manage pages" hidden><span id="pgLbl">1 / 1</span></button>
+    <button class="pg-nav" id="pgNext" aria-label="Next page" hidden>${ic('chevr')}</button>
+    <button class="pg-add" id="pgAdd" aria-label="Add extra page">${ic('pagePlus')}<span>+ Page</span></button>
+  </div>
+  <div class="sp"></div>
   <button id="edMore" class="icon-btn" aria-label="More">${ic('more', 'fat')}</button>
 </header>
+
 <div id="hud" class="hud">
   <button data-hud="rotl" aria-label="Rotate left">${ic('rotl')}</button>
   <button data-hud="rot0" class="hv" id="hudRot" aria-label="Reset rotation">0°</button>
@@ -77,6 +100,7 @@ const TEMPLATE = `
   <button data-hud="lock" id="hudLock" aria-label="Lock rotation">${ic('unlock')}</button>
   <button data-hud="finger" id="hudFinger" aria-label="Finger draws or pans">${ic('hand')}</button>
 </div>
+
 <div id="drawPanel" class="tpanel dpanel">
   <div class="drow" id="penColors"></div>
   <div class="drow"><span class="size-dot"><i id="sizeDot"></i></span><div id="sizeSl" class="grow"></div><span class="size-lbl" id="sizeLbl"></span></div>
@@ -90,7 +114,7 @@ const TEMPLATE = `
     <i class="fsep"></i>
     <button data-cmd="insertUnorderedList" aria-label="Bullet list">${ic('ul')}</button><button data-cmd="insertOrderedList" aria-label="Numbered list">${ic('ol')}</button>
   </div>
-  <div class="seg" id="scopeSeg"><button data-scope="text">Selected text</button><button data-scope="note">Whole note</button></div>
+  <div class="seg" id="scopeSeg"><button data-scope="text">Selected text</button><button data-scope="note">Whole page</button></div>
   <div class="flabel">Font</div>
   <div class="fonts" id="fontList"></div>
   <div class="flabel">Size <b id="sizeVal">18</b></div>
@@ -109,18 +133,9 @@ const TEMPLATE = `
   <button data-s="behind" id="behindBtn">${ic('layers')}<span>Behind text</span></button>
   <button data-s="del">${ic('trash')}<span>Delete</span></button>
 </div>
+
+<!-- Draw & Arrange bottom tool strip (Type mode uses Pencil Case or Simple Mode draggable orb!) -->
 <footer class="ed-bar">
-  <div class="bar bar-type">
-    <button data-act="stickers" aria-label="Stickers and photos">${ic('smile')}</button>
-    <button data-act="fmt" class="aa" aria-label="Text style">Aa</button>
-    <button data-act="color" aria-label="Text colour"><span class="cdot" id="cdot"></span></button>
-    <button data-act="bg" aria-label="Background">${ic('palette')}</button>
-    <button data-act="draw" aria-label="Draw">${ic('pen')}</button>
-    <i class="sep"></i>
-    <button data-act="undo" aria-label="Undo">${ic('undo')}</button>
-    <button data-act="redo" aria-label="Redo">${ic('redo')}</button>
-    <button data-act="done" class="done" aria-label="Done">${ic('check')}</button>
-  </div>
   <div class="bar bar-draw">
     <button data-tool="pen" aria-label="Pen">${ic('pen')}</button>
     <button data-tool="marker" aria-label="Marker">${ic('marker')}</button>
@@ -128,19 +143,42 @@ const TEMPLATE = `
     <button data-tool="erase" aria-label="Eraser">${ic('eraser')}</button>
     <button data-tool="serase" aria-label="Stroke eraser">${ic('serase')}</button>
     <i class="sep"></i>
-    <button data-act="undo" aria-label="Undo">${ic('undo')}</button>
-    <button data-act="redo" aria-label="Redo">${ic('redo')}</button>
-    <button data-act="exit" class="done" aria-label="Finish drawing">${ic('check')}</button>
+    <button data-act="exit" class="wide done-pill" aria-label="Finish drawing">${ic('check')}<span>Done</span></button>
   </div>
   <div class="bar bar-arrange">
     <button data-act="stickers" class="wide">${ic('smile')}<span>Sticker</span></button>
     <button data-act="photo" class="wide">${ic('image')}<span>Photo</span></button>
     <i class="sep"></i>
-    <button data-act="undo" aria-label="Undo">${ic('undo')}</button>
-    <button data-act="redo" aria-label="Redo">${ic('redo')}</button>
-    <button data-act="exit" class="done" aria-label="Done">${ic('check')}</button>
+    <button data-act="exit" class="wide done-pill" aria-label="Done arranging">${ic('check')}<span>Done</span></button>
   </div>
 </footer>
+
+<!-- Pull-up Customizable Pencil Case mount -->
+<div id="pcMount"></div>
+
+<!-- Draggable Floating Circle: Undo, Redo, Save (+ Simple Mode tool icons when Simple Mode is enabled) -->
+<div id="actionOrb" class="action-orb" role="toolbar" aria-label="Quick actions (drag to move)">
+  <div class="orb-core" id="orbCore">
+    <span class="orb-grip" aria-hidden="true"></span>
+    <div class="orb-row">
+      <button data-act="undo" aria-label="Undo">${ic('undo')}</button>
+      <button data-act="redo" aria-label="Redo">${ic('redo')}</button>
+    </div>
+    <button data-act="done" class="orb-save" aria-label="Save">${ic('check')}</button>
+    <button id="simpleMoreBtn" class="orb-simple-toggle" aria-label="Toggle simple tools" hidden>${ic('sliders')}</button>
+  </div>
+  <div class="orb-simple-tray" id="orbSimpleTray" hidden>
+    <button data-act="draw" aria-label="Draw">${ic('pen')}</button>
+    <button data-act="fmt" class="aa" aria-label="Text style">Aa</button>
+    <button data-act="color" aria-label="Text colour"><span class="cdot" id="cdot"></span></button>
+    <button data-act="stickers" aria-label="Stickers and photos">${ic('smile')}</button>
+    <button data-act="bg" aria-label="Background">${ic('palette')}</button>
+    <button data-act="pin" id="simplePinBtn" aria-label="Pin note">${ic('pin')}</button>
+    <button data-act="date" id="simpleDateBtn" aria-label="Link date">${ic('link')}</button>
+    <button data-act="addPage" aria-label="Add extra page">${ic('pagePlus')}</button>
+  </div>
+</div>
+
 <input type="file" id="photoIn" accept="image/*" hidden>
 <input type="file" id="bgIn" accept="image/*" hidden>
 <input type="color" id="colorIn" class="color-in" tabindex="-1">
@@ -155,17 +193,21 @@ export function initEditor(callbacks) {
   const root = $('#editor');
   root.innerHTML = TEMPLATE;
   E.root = root;
-  for (const id of ['edBg', 'scroller', 'sizer', 'world', 'page', 'edited', 'calChip', 'title', 'dateBtn', 'body', 'stickers', 'sel', 'ink',
-    'edBack', 'edPin', 'edMore', 'hud', 'hudRot', 'hudZoom', 'hudFinger', 'hudLock', 'drawPanel', 'penColors', 'sizeSl', 'sizeDot', 'sizeLbl',
+  for (const id of [
+    'edBg', 'scroller', 'sizer', 'world', 'page', 'edited', 'datePill', 'title', 'body', 'stickers', 'sel', 'ink',
+    'edBack', 'edMore', 'pageCtrl', 'pgPrev', 'pgInd', 'pgLbl', 'pgNext', 'pgAdd',
+    'hud', 'hudRot', 'hudZoom', 'hudFinger', 'hudLock', 'drawPanel', 'penColors', 'sizeSl', 'sizeDot', 'sizeLbl',
     'fmtPanel', 'scopeSeg', 'fontList', 'sizeVal', 'fontSl', 'sizePresets', 'colorStrip', 'ctSeg', 'swatches', 'stkBar', 'behindBtn',
-    'photoIn', 'bgIn', 'colorIn', 'cdot']) E[id] = document.getElementById(id);
+    'pcMount', 'actionOrb', 'orbCore', 'simpleMoreBtn', 'orbSimpleTray', 'simplePinBtn', 'simpleDateBtn',
+    'photoIn', 'bgIn', 'colorIn', 'cdot',
+  ]) E[id] = document.getElementById(id);
 
   ctx = E.ink.getContext('2d');
   cache = document.createElement('canvas');
   cctx = cache.getContext('2d');
 
-  // Toolbars and panels must never steal focus from the text (keeps keyboard + selection).
-  for (const el of $$('.ed-bar, .tpanel, .hud, .stkbar, .ed-top', root)) {
+  // Toolbars, panels, orb, and pencil case must not steal focus from the text.
+  for (const el of $$('.ed-bar, .tpanel, .hud, .stkbar, .ed-top, #actionOrb, #pcMount', root)) {
     el.addEventListener('pointerdown', e => { if (!e.target.closest('input')) e.preventDefault(); });
     el.addEventListener('mousedown', e => { if (!e.target.closest('input')) e.preventDefault(); });
   }
@@ -174,10 +216,13 @@ export function initEditor(callbacks) {
   bindStickers();
   bindDraw();
   bindBars();
+  bindPages();
+  bindActionOrb();
   buildFmtPanel();
   buildDrawPanel();
+  mountPencilCase();
 
-  addEventListener('resize', () => note && layout());
+  addEventListener('resize', () => { if (note) { layout(); clampOrbToViewport(); } });
   if (window.visualViewport) visualViewport.addEventListener('resize', onViewport);
   document.addEventListener('selectionchange', onSelChange);
   document.addEventListener('keydown', onKey);
@@ -187,13 +232,187 @@ export function initEditor(callbacks) {
 
 export const isOpen = () => !!note;
 export const currentId = () => note && note.id;
+export function refreshTheme() { if (note) renderBg(); }
+
+/* ====================================================================== */
+/* multi-page helpers                                                     */
+/* ====================================================================== */
+
+function curPage() {
+  return pages[pageIdx] || pages[0];
+}
+
+function commitCurrentPage() {
+  if (!note || !pages.length) return;
+  const p = curPage();
+  p.title = note.title || '';
+  p.html = note.html || '';
+  p.strokes = note.strokes || [];
+  p.stickers = note.stickers || [];
+  p.bg = note.bg || { id: 'starry' };
+  p.style = { ...(note.style || {}) };
+}
+
+function buildSavedNote() {
+  commitCurrentPage();
+  const copy = { ...note };
+  return Store.syncNotePages(copy, pages);
+}
+
+function loadPageIntoDom(idx, { animateDir = 0 } = {}) {
+  commitCurrentPage();
+  pageIdx = clamp(idx, 0, pages.length - 1);
+  const p = curPage();
+
+  // Mirror active page into working note fields so existing text/ink/sticker logic stays unified
+  note.title = p.title || '';
+  note.html = p.html || '';
+  note.strokes = p.strokes || [];
+  note.stickers = p.stickers || [];
+  note.bg = p.bg || { id: 'starry' };
+  note.style = { ...(p.style || {}) };
+
+  if (animateDir && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    E.world.classList.remove('page-flip-in-next', 'page-flip-in-prev');
+    void E.world.offsetWidth;
+    E.world.classList.add(animateDir > 0 ? 'page-flip-in-next' : 'page-flip-in-prev');
+    setTimeout(() => E.world.classList.remove('page-flip-in-next', 'page-flip-in-prev'), 360);
+  }
+
+  E.title.textContent = note.title;
+  E.body.innerHTML = sanitize(note.html);
+  savedRange = null;
+  selId = null;
+  live = null;
+  applyNoteStyle();
+  renderBg();
+  renderStickers();
+  updatePageUI();
+  E.scroller.scrollTop = 0;
+  measure();
+  requestRender(true);
+}
+
+function addExtraPage() {
+  commitTextNow();
+  commitCurrentPage();
+  const base = curPage();
+  const np = {
+    id: uid(),
+    title: '',
+    html: '',
+    strokes: [],
+    stickers: [],
+    bg: base && base.bg ? { ...base.bg } : { id: 'live-forest' },
+    style: base && base.style ? { ...base.style } : {},
+  };
+  pages.push(np);
+  loadPageIntoDom(pages.length - 1, { animateDir: 1 });
+  changed({ measure: true });
+  UI.toast(`Added page ${pages.length}`);
+  setTimeout(() => E.title.focus(), 120);
+}
+
+function updatePageUI() {
+  const n = pages.length;
+  const multi = n > 1;
+  E.pgPrev.hidden = !multi;
+  E.pgNext.hidden = !multi;
+  E.pgInd.hidden = !multi;
+  if (multi) {
+    E.pgLbl.textContent = `${pageIdx + 1} / ${n}`;
+    E.pgPrev.disabled = pageIdx <= 0;
+    E.pgNext.disabled = pageIdx >= n - 1;
+  }
+}
+
+function bindPages() {
+  E.pgPrev.addEventListener('click', () => {
+    if (pageIdx <= 0) return;
+    commitTextNow();
+    loadPageIntoDom(pageIdx - 1, { animateDir: -1 });
+  });
+  E.pgNext.addEventListener('click', () => {
+    if (pageIdx >= pages.length - 1) return;
+    commitTextNow();
+    loadPageIntoDom(pageIdx + 1, { animateDir: 1 });
+  });
+  E.pgAdd.addEventListener('click', () => addExtraPage());
+  E.pgInd.addEventListener('click', pagesSheet);
+}
+
+function pagesSheet() {
+  blurText();
+  commitTextNow();
+  commitCurrentPage();
+  const s = UI.openSheet({
+    title: `Pages (${pages.length})`,
+    html: `<div class="pages-list" id="pagesList">
+      ${pages.map((p, i) => `
+        <div class="page-row${i === pageIdx ? ' on' : ''}" data-pidx="${i}">
+          <button class="page-row-main" data-jump="${i}">
+            <span class="page-num">${i + 1}</span>
+            <span><b>${esc(p.title || `Page ${i + 1}`)}</b><small>${esc((p.html || '').replace(/<[^>]+>/g, ' ').trim().slice(0, 48) || 'Blank page')}</small></span>
+          </button>
+          ${pages.length > 1 ? `<button class="icon-btn danger-ic" data-pdel="${i}" aria-label="Delete page">${ic('trash')}</button>` : ''}
+        </div>`).join('')}
+    </div>
+    <div class="dlg-actions"><button class="btn primary" data-padd>${ic('pagePlus')} Add extra page</button></div>`,
+  });
+  s.body.addEventListener('click', async e => {
+    const j = e.target.closest('[data-jump]');
+    if (j) {
+      const idx = +j.dataset.jump;
+      await s.close();
+      if (idx !== pageIdx) loadPageIntoDom(idx, { animateDir: idx > pageIdx ? 1 : -1 });
+      return;
+    }
+    const del = e.target.closest('[data-pdel]');
+    if (del) {
+      const idx = +del.dataset.pdel;
+      if (pages.length <= 1) return;
+      await s.close();
+      if (!(await UI.confirmDialog(`Delete Page ${idx + 1}?`, { detail: 'Only this page will be removed.' }))) return;
+      pages.splice(idx, 1);
+      const nextIdx = Math.min(pageIdx, pages.length - 1);
+      pageIdx = nextIdx;
+      const p = pages[pageIdx];
+      note.title = p.title; note.html = p.html; note.strokes = p.strokes; note.stickers = p.stickers; note.bg = p.bg; note.style = p.style;
+      loadPageIntoDom(pageIdx);
+      changed({ measure: true });
+      UI.toast('Page removed');
+      return;
+    }
+    if (e.target.closest('[data-padd]')) {
+      await s.close();
+      addExtraPage();
+    }
+  });
+}
+
+/* ====================================================================== */
+/* open / close editor                                                    */
+/* ====================================================================== */
 
 export async function openEditor(n, { isNew = false } = {}) {
-  note = { ...n, style: { ...(n.style || {}) }, strokes: n.strokes || [], stickers: n.stickers || [] };
+  pages = Store.notePages(n).map(p => ({ ...p, style: { ...(p.style || {}) } }));
+  pageIdx = 0;
+  const p0 = pages[0];
+  note = {
+    ...n,
+    title: p0.title,
+    html: p0.html,
+    strokes: p0.strokes,
+    stickers: p0.stickers,
+    bg: p0.bg,
+    style: { ...p0.style },
+  };
   await Store.preloadBlobs(note);
   mode = '';
   applyMode('type');
   closePanels();
+  setPencilCaseOpen(false);
+  applyCaseConfigToUI();
   E.scroller.classList.remove('locked');
   E.title.textContent = note.title || '';
   E.body.innerHTML = sanitize(note.html || '');
@@ -206,9 +425,11 @@ export async function openEditor(n, { isNew = false } = {}) {
   renderBg();
   renderStickers();
   updateMeta();
+  updatePageUI();
   hist = []; hi = -1; textDirty = false;
   pushHist();
   layout();
+  restoreOrbPos();
   E.scroller.scrollTop = 0;
   requestRender(true);
   if (isNew) setTimeout(() => E.title.focus(), 60);
@@ -217,20 +438,241 @@ export async function openEditor(n, { isNew = false } = {}) {
 export async function closeEditor({ discard = false } = {}) {
   if (!note) return null;
   commitTextNow();
+  const savedCopy = buildSavedNote();
   if (mode === 'draw') { animating = false; E.scroller.classList.remove('locked'); }
-  const n = note;
-  const empty = discard || (!n.title.trim() && !E.body.textContent.replace(/​/g, '').trim() && !n.strokes.length && !n.stickers.length);
+  const hasAnyContent = pages.some(p =>
+    (p.title && p.title.trim()) ||
+    ((p.html || '').replace(/<[^>]+>/g, '').replace(/\u200b/g, '').trim()) ||
+    (p.strokes && p.strokes.length) ||
+    (p.stickers && p.stickers.length)
+  );
+  const empty = discard || !hasAnyContent;
   save.cancel();
   closePanels();
-  if (empty) await Store.deleteNote(n.id);
-  else await Store.saveNote(n);
+  setPencilCaseOpen(false);
+  if (empty) await Store.deleteNote(savedCopy.id);
+  else await Store.saveNote(savedCopy);
   document.activeElement && document.activeElement.blur && document.activeElement.blur();
   note = null;
+  pages = [];
   E.root.hidden = true;
   document.body.classList.remove('editing');
   E.body.innerHTML = '';
   E.stickers.innerHTML = '';
-  return empty ? null : n;
+  return empty ? null : savedCopy;
+}
+
+/* ====================================================================== */
+/* pull-up customizable pencil case & simple mode                         */
+/* ====================================================================== */
+
+function mountPencilCase() {
+  const cfg = PC.getCaseConfig();
+  E.pcMount.innerHTML = PC.renderPencilCaseHtml(cfg);
+  bindPencilCaseGestures();
+  applyCaseConfigToUI();
+}
+
+function applyCaseConfigToUI() {
+  const cfg = PC.getCaseConfig();
+  E.root.dataset.simple = cfg.simpleMode ? '1' : '0';
+  E.pcMount.hidden = !!cfg.simpleMode;
+  E.simpleMoreBtn.hidden = !cfg.simpleMode;
+  E.orbSimpleTray.hidden = !cfg.simpleMode || !simpleExpanded;
+  E.actionOrb.classList.toggle('is-simple', !!cfg.simpleMode);
+  E.actionOrb.classList.toggle('expanded', !!(cfg.simpleMode && simpleExpanded));
+  if (cfg.simpleMode) setPencilCaseOpen(false);
+  updateMeta();
+  updateColorDot();
+  requestAnimationFrame(clampOrbToViewport);
+}
+
+function setPencilCaseOpen(open) {
+  pcOpen = !!open;
+  const dock = $('#pcDock');
+  if (!dock) return;
+  dock.dataset.open = pcOpen ? '1' : '0';
+  const shell = $('#pcShell');
+  if (shell) shell.style.transform = '';
+}
+
+function bindPencilCaseGestures() {
+  const dock = $('#pcDock');
+  const handle = $('#pcHandle');
+  const scrim = $('#pcScrim');
+  const shell = $('#pcShell');
+  if (!dock || !handle || !shell) return;
+
+  let dragging = false, sy = 0, moved = false, startOpen = false;
+
+  handle.addEventListener('pointerdown', e => {
+    if (mode !== 'type') return;
+    dragging = true;
+    moved = false;
+    sy = e.clientY;
+    startOpen = pcOpen;
+    try { handle.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+    shell.classList.add('dragging');
+  });
+
+  handle.addEventListener('pointermove', e => {
+    if (!dragging) return;
+    const dy = e.clientY - sy;
+    if (Math.abs(dy) > 6) moved = true;
+    const maxPull = 230;
+    if (!startOpen) {
+      const pull = clamp(-dy, 0, maxPull);
+      shell.style.transform = `translateY(${-pull * 0.45}px)`;
+    } else {
+      const push = clamp(dy, 0, maxPull);
+      shell.style.transform = `translateY(${push * 0.65}px)`;
+    }
+  });
+
+  const endDrag = e => {
+    if (!dragging) return;
+    dragging = false;
+    shell.classList.remove('dragging');
+    const dy = e.clientY - sy;
+    shell.style.transform = '';
+    if (!moved) {
+      setPencilCaseOpen(!pcOpen);
+      return;
+    }
+    if (!startOpen && dy < -32) setPencilCaseOpen(true);
+    else if (startOpen && dy > 36) setPencilCaseOpen(false);
+    else setPencilCaseOpen(startOpen);
+  };
+  handle.addEventListener('pointerup', endDrag);
+  handle.addEventListener('pointercancel', endDrag);
+
+  if (scrim) scrim.addEventListener('click', () => setPencilCaseOpen(false));
+
+  dock.addEventListener('click', e => {
+    const b = e.target.closest('[data-act]');
+    if (!b) return;
+    const act = b.dataset.act;
+    if (act === 'customizeCase') {
+      setPencilCaseOpen(false);
+      PC.openCaseCustomizeSheet(() => { mountPencilCase(); });
+      return;
+    }
+    setPencilCaseOpen(false);
+    runToolAction(act);
+  });
+}
+
+/* ====================================================================== */
+/* draggable floating Undo / Redo / Save circle                           */
+/* ====================================================================== */
+
+function restoreOrbPos() {
+  const saved = Store.getKv('actionOrbPos', null);
+  if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) {
+    orbPos = { x: saved.x, y: saved.y };
+  } else {
+    orbPos = { x: Math.max(12, innerWidth - 116), y: Math.max(80, innerHeight - 230) };
+  }
+  applyOrbPos();
+  clampOrbToViewport();
+}
+
+function applyOrbPos() {
+  if (!orbPos || !E.actionOrb) return;
+  E.actionOrb.style.left = `${Math.round(orbPos.x)}px`;
+  E.actionOrb.style.top = `${Math.round(orbPos.y)}px`;
+}
+
+function clampOrbToViewport() {
+  if (!E.actionOrb || !orbPos) return;
+  const r = E.actionOrb.getBoundingClientRect();
+  const w = r.width || 94, h = r.height || 94;
+  const pad = 8;
+  orbPos.x = clamp(orbPos.x, pad, Math.max(pad, innerWidth - w - pad));
+  orbPos.y = clamp(orbPos.y, 56, Math.max(56, innerHeight - h - pad));
+  applyOrbPos();
+}
+
+function bindActionOrb() {
+  const orb = E.actionOrb;
+  let dragging = false, moved = false, pid = null, sx = 0, sy = 0, ox = 0, oy = 0;
+
+  orb.addEventListener('pointerdown', e => {
+    dragging = true;
+    moved = false;
+    pid = e.pointerId;
+    sx = e.clientX; sy = e.clientY;
+    const r = orb.getBoundingClientRect();
+    ox = r.left; oy = r.top;
+    orb.classList.add('grabbing');
+  });
+
+  addEventListener('pointermove', e => {
+    if (!dragging || e.pointerId !== pid) return;
+    const dx = e.clientX - sx, dy = e.clientY - sy;
+    if (!moved && Math.hypot(dx, dy) > 7) moved = true;
+    if (!moved) return;
+    orbPos = { x: ox + dx, y: oy + dy };
+    clampOrbToViewport();
+  });
+
+  const end = e => {
+    if (!dragging || e.pointerId !== pid) return;
+    dragging = false;
+    orb.classList.remove('grabbing');
+    if (moved && orbPos) {
+      Store.setKv('actionOrbPos', orbPos);
+      // Suppress click right after dragging
+      orb._justDragged = performance.now();
+    }
+  };
+  addEventListener('pointerup', end);
+  addEventListener('pointercancel', end);
+
+  orb.addEventListener('click', e => {
+    if (orb._justDragged && performance.now() - orb._justDragged < 240) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+    if (e.target.closest('#simpleMoreBtn')) {
+      simpleExpanded = !simpleExpanded;
+      applyCaseConfigToUI();
+      return;
+    }
+    const b = e.target.closest('[data-act]');
+    if (!b) return;
+    runToolAction(b.dataset.act);
+  });
+}
+
+function runToolAction(a) {
+  if (a === 'undo') return undo();
+  if (a === 'redo') return redo();
+  if (a === 'fmt') return togglePanel('fmt');
+  if (a === 'color') return togglePanel('color');
+  if (a === 'draw') return setMode('draw');
+  if (a === 'exit') return setMode('type');
+  if (a === 'done') {
+    if (mode !== 'type') { setMode('type'); return; }
+    closePanels();
+    blurText();
+    commitTextNow();
+    save.flush();
+    UI.toast('Saved');
+    return;
+  }
+  if (a === 'bg') { closePanels(); blurText(); bgSheet(); return; }
+  if (a === 'stickers') { closePanels(); blurText(); stickerSheet(); return; }
+  if (a === 'photo') { E.photoIn.click(); return; }
+  if (a === 'pin') {
+    note.pinned = !note.pinned;
+    changed({ hist: false });
+    UI.toast(note.pinned ? 'Pinned to the top' : 'Unpinned');
+    return;
+  }
+  if (a === 'date') { closePanels(); dateSheet(); return; }
+  if (a === 'addPage') { closePanels(); addExtraPage(); return; }
 }
 
 /* ====================================================================== */
@@ -264,7 +706,7 @@ function measure() {
   for (const s of note.stickers) m = Math.max(m, s.y + Math.max(s.w, s.h) / 2 + 140);
   pageH = Math.max(m, innerHeight / s0);
   E.world.style.height = `${pageH}px`;
-  E.sizer.style.height = `${pageH * s0 + 110}px`;
+  E.sizer.style.height = `${pageH * s0 + 140}px`;
 }
 
 let safeTop = 0;
@@ -273,7 +715,6 @@ const curView = () => (mode === 'draw' || animating ? view : textView());
 const matrix = v => { const c = Math.cos(v.r) * v.z, s = Math.sin(v.r) * v.z; return `matrix(${c},${s},${-s},${c},${v.x},${v.y})`; };
 
 function setWorld() {
-  // In text mode the world sits inside the native scroller (offset by the safe area); in draw mode it is free.
   E.world.style.transform = mode === 'draw' || animating ? matrix({ ...view, y: view.y - safeTop }) : matrix({ z: s0, r: 0, x: offX, y: 0 });
 }
 
@@ -337,6 +778,7 @@ function onViewport() {
   const vv = visualViewport;
   const kb = Math.max(0, innerHeight - vv.height - vv.offsetTop);
   E.root.style.setProperty('--kb', `${kb}px`);
+  clampOrbToViewport();
 }
 
 /* ====================================================================== */
@@ -350,6 +792,7 @@ function applyMode(m) {
   E.body.contentEditable = editable ? 'true' : 'false';
   E.title.contentEditable = editable ? 'true' : 'false';
   if (m !== 'arrange') select(null);
+  if (m !== 'type') setPencilCaseOpen(false);
   ring = null;
   updateDrawUI();
 }
@@ -370,7 +813,6 @@ function enterDraw() {
   view = { z: s0, r: 0, x: offX, y: safeTop - st };
   E.scroller.classList.add('locked');
   E.scroller.scrollTop = 0;
-  // Keep the default ink readable: dark ink on light pages, light ink on dark ones.
   const light = E.root.dataset.ui === 'light';
   for (const t of ['pen', 'marker']) {
     const c = String(pen.colors[t]).toLowerCase();
@@ -386,7 +828,7 @@ function leaveDraw(next) {
   ring = null;
   measure();
   const p = Ink.toPage(view, cw / 2, ch / 2);
-  const maxS = Math.max(0, pageH * s0 + 110 - ch);
+  const maxS = Math.max(0, pageH * s0 + 140 - ch);
   const st = clamp(p[1] * s0 + safeTop - ch / 2, 0, maxS);
   const to = { z: s0, r: 0, x: offX, y: safeTop - st };
   animating = true;
@@ -412,7 +854,15 @@ function blurText() {
 /* history & saving                                                       */
 /* ====================================================================== */
 
-const snap = () => ({ title: note.title, html: note.html, strokes: note.strokes, stickers: note.stickers, bg: note.bg, style: note.style });
+const snap = () => ({
+  pageIdx,
+  title: note.title,
+  html: note.html,
+  strokes: note.strokes,
+  stickers: note.stickers,
+  bg: note.bg,
+  style: note.style,
+});
 
 function pushHist() {
   hist = hist.slice(0, hi + 1);
@@ -428,6 +878,7 @@ function commitTextNow() {
 
 function changed(opts = {}) {
   note.updated = Date.now();
+  commitCurrentPage();
   updateMeta();
   save();
   if (opts.hist !== false) { commitTextNow(); pushHist(); }
@@ -447,6 +898,10 @@ function redo() {
 }
 
 function restore(s) {
+  if (Number.isFinite(s.pageIdx) && s.pageIdx !== pageIdx && s.pageIdx < pages.length) {
+    pageIdx = s.pageIdx;
+    updatePageUI();
+  }
   note.title = s.title;
   if (E.title.textContent !== s.title) E.title.textContent = s.title;
   note.html = s.html;
@@ -456,6 +911,7 @@ function restore(s) {
   note.stickers = s.stickers;
   note.bg = s.bg;
   note.style = s.style;
+  commitCurrentPage();
   if (selId && !note.stickers.some(x => x.id === selId)) select(null);
   applyNoteStyle();
   if (bgChanged) renderBg();
@@ -480,12 +936,28 @@ function updUndo() {
 function updateMeta() {
   if (!note) return;
   E.edited.textContent = `Edited: ${fmtEdited(note.updated)}`;
-  const c = Store.calById(note.calendarId);
-  E.calChip.querySelector('.dot').style.background = c ? c.color : '#888';
-  E.calChip.querySelector('span').textContent = c ? c.name : 'Calendar';
-  E.dateBtn.querySelector('span').textContent = note.date ? fmtShort(note.date) : '';
-  E.dateBtn.classList.toggle('on', !!note.date);
-  E.edPin.classList.toggle('on', !!note.pinned);
+  // Show subtle linked-date chip only if a date is attached; link action lives in the Pencil Case / Simple Mode
+  if (note.date) {
+    E.datePill.hidden = false;
+    E.datePill.querySelector('span').textContent = fmtShort(note.date);
+  } else {
+    E.datePill.hidden = true;
+  }
+
+  // Sync pin & date active state inside Pencil Case and Simple Mode pod
+  const pcPin = E.pcMount.querySelector('[data-act="pin"]');
+  if (pcPin) {
+    pcPin.classList.toggle('is-active', !!note.pinned);
+    const lbl = pcPin.querySelector('.pc-tool-lbl');
+    if (lbl) lbl.textContent = note.pinned ? 'Pinned' : 'Pin';
+  }
+  const pcDateBadge = E.pcMount.querySelector('#pcDateBadge');
+  if (pcDateBadge) {
+    pcDateBadge.hidden = !note.date;
+    pcDateBadge.textContent = note.date ? fmtShort(note.date) : '';
+  }
+  if (E.simplePinBtn) E.simplePinBtn.classList.toggle('on', !!note.pinned);
+  if (E.simpleDateBtn) E.simpleDateBtn.classList.toggle('on', !!note.date);
 }
 
 function renderBg() {
@@ -545,14 +1017,13 @@ function bindText() {
     });
     el.addEventListener('focus', () => { if (panel === 'fmt') syncFmtPanel(); });
   }
-  // Tapping empty page space puts the caret at the end of the note.
   E.scroller.addEventListener('click', e => {
     if (mode !== 'type') return;
     const t = e.target;
     if (t === E.scroller || t === E.sizer || t === E.world || t === E.page || t === E.stickers) caretTo(E.body, true);
   });
-  E.calChip.addEventListener('click', calendarSheet);
-  E.dateBtn.addEventListener('click', dateSheet);
+  E.scroller.addEventListener('scroll', () => { if (mode !== 'draw') requestRender(true); }, { passive: true });
+  E.datePill.addEventListener('click', dateSheet);
 }
 
 function caretTo(el, end) {
@@ -603,14 +1074,13 @@ function styledElAt(r) {
   return n && E.body.contains(n) ? n : E.body;
 }
 
-// Wrap every text node in the range in a span carrying the style (innermost wins). No focus needed.
 function applyInline(range, prop, value) {
   if (range.collapsed) {
     let n = range.startContainer, span = null;
-    if (n.nodeType === 3 && n.data === '​' && n.parentElement.tagName === 'SPAN') span = n.parentElement;
+    if (n.nodeType === 3 && n.data === '\u200b' && n.parentElement.tagName === 'SPAN') span = n.parentElement;
     if (!span) {
       span = document.createElement('span');
-      span.textContent = '​';
+      span.textContent = '\u200b';
       range.insertNode(span);
     }
     span.style[prop] = value;
@@ -653,7 +1123,6 @@ function applyInline(range, prop, value) {
   }
 }
 
-// Style either the selected text or the whole note.
 function styleText(prop, value, scope) {
   const r = workRange();
   if (scope === 'note' || !r) {
@@ -682,8 +1151,10 @@ function execFocus(cmd) {
 }
 
 function updateColorDot() {
-  const el = styledElAt(workRange());
-  E.cdot.style.background = getComputedStyle(el).color;
+  if (!E.body) return;
+  const col = getComputedStyle(styledElAt(workRange())).color;
+  if (E.cdot) E.cdot.style.background = col;
+  E.root.style.setProperty('--cur-color', col);
 }
 
 /* ---------- format panel ---------- */
@@ -853,7 +1324,7 @@ function stickerAction(a) {
 
 function bindStickers() {
   const pts = new Map();
-  let g = null; // active gesture on a sticker
+  let g = null;
 
   const pageDelta = (dx, dy) => [dx / s0, dy / s0];
   const centerScreen = s => { const r = E.world.getBoundingClientRect(); return [r.left + s.x * s0, r.top + s.y * s0]; };
@@ -863,7 +1334,6 @@ function bindStickers() {
     if (mode === 'draw' || animating) return;
     const handle = e.target.closest('.h');
     const el = e.target.closest('.stk');
-    // A second finger anywhere turns a sticker drag into a pinch.
     if (g && pts.size === 1 && mode === 'arrange') {
       e.preventDefault();
       pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -949,9 +1419,9 @@ const ZMIN = () => s0 * 0.3, ZMAX = () => s0 * 14;
 
 function bindDraw() {
   const pts = new Map();
-  let g = null;           // { kind: 'pinch'|'pan', ... }
-  let erasing = null;     // stroke-eraser state
-  let suppress = false;   // after a pinch, ignore touches until all lift
+  let g = null;
+  let erasing = null;
+  let suppress = false;
 
   const startPinch = () => {
     const [ia, ib] = [...pts.keys()].filter(id => pts.get(id).type === 'touch').slice(0, 2);
@@ -1035,7 +1505,7 @@ function bindDraw() {
   c.addEventListener('pointerdown', e => {
     if (mode !== 'draw' || animating) return;
     e.preventDefault();
-    try { c.setPointerCapture(e.pointerId); } catch { /* synthetic or already released */ }
+    try { c.setPointerCapture(e.pointerId); } catch { /* ignore */ }
     pts.set(e.pointerId, { x: e.clientX, y: e.clientY, type: e.pointerType });
 
     if (e.pointerType === 'pen' && pen.fingerDraw && !pen.stylusSeen) {
@@ -1250,17 +1720,7 @@ function bindBars() {
       updateDrawUI();
       return;
     }
-    const a = b.dataset.act;
-    if (a === 'undo') undo();
-    if (a === 'redo') redo();
-    if (a === 'fmt') togglePanel('fmt');
-    if (a === 'color') togglePanel('color');
-    if (a === 'draw') setMode('draw');
-    if (a === 'exit') setMode('type');
-    if (a === 'done') { closePanels(); blurText(); commitTextNow(); save.flush(); }
-    if (a === 'bg') { closePanels(); blurText(); bgSheet(); }
-    if (a === 'stickers') { closePanels(); blurText(); stickerSheet(); }
-    if (a === 'photo') E.photoIn.click();
+    if (b.dataset.act) runToolAction(b.dataset.act);
   });
 
   E.ctSeg.addEventListener('click', e => {
@@ -1282,7 +1742,6 @@ function bindBars() {
   });
 
   E.edBack.addEventListener('click', () => api.onBack());
-  E.edPin.addEventListener('click', () => { note.pinned = !note.pinned; changed({ hist: false }); UI.toast(note.pinned ? 'Pinned to the top' : 'Unpinned'); });
   E.edMore.addEventListener('click', moreSheet);
 
   E.photoIn.addEventListener('change', async () => {
@@ -1295,7 +1754,7 @@ function bindBars() {
       const k = Math.min(260 / w, 260 / h, 1) || 1;
       const sw = Math.max(80, w * k), sh = sw * (h / w);
       addSticker({ kind: 'img', v: id, w: sw, h: sh, r: (Math.random() - 0.5) * 6 });
-    } catch (err) {
+    } catch {
       UI.toast('Could not open that image');
     }
   });
@@ -1318,7 +1777,8 @@ function onKey(e) {
   if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
   if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); return; }
   if (e.key === 'Escape') {
-    if (panel) closePanels();
+    if (pcOpen) setPencilCaseOpen(false);
+    else if (panel) closePanels();
     else if (mode !== 'type') setMode('type');
   }
   if ((e.key === 'Delete' || e.key === 'Backspace') && mode === 'arrange' && selId) { e.preventDefault(); stickerAction('del'); }
@@ -1330,34 +1790,72 @@ function onKey(e) {
 
 function setBg(bg) {
   note.bg = bg;
-  Store.setKv('lastBg', bg.id === 'photo' ? Store.getKv('lastBg', 'starry') : bg.id);
+  Store.setKv('lastBg', bg.id === 'photo' ? Store.getKv('lastBg', 'live-forest') : bg.id);
   renderBg();
   changed();
 }
 
 function bgSheet() {
   const cur = note.bg || {};
-  const tiles = BGS.map(b => `<button class="bg-tile${cur.id === b.id ? ' on' : ''}" data-bg="${b.id}"><span class="bg-prev" data-prev="${b.id}"></span><small>${esc(b.name)}</small></button>`).join('');
+  const skyCfg = SkyMood.getConfig();
+  const curDef = bgById(cur.id);
+  const tiles = BGS.map(b => `
+    <button class="bg-tile${cur.id === b.id ? ' on' : ''}" data-bg="${b.id}">
+      <span class="bg-prev" data-prev="${b.id}">${b.sky ? '<i class="bg-sky-tag" title="Follows live weather & time">☁️</i>' : ''}</span>
+      <small>${esc(b.name)}</small>
+    </button>`).join('');
+
   const s = UI.openSheet({
-    title: 'Background',
+    title: 'Note Theme & Background',
     cls: 'tall',
-    html: `<div class="bg-grid">
-      <button class="bg-tile photo${cur.id === 'photo' ? ' on' : ''}" data-bg="photo"><span class="bg-prev" data-prev="photo">${ic('image')}</span><small>${cur.id === 'photo' ? 'Change photo' : 'Your photo'}</small></button>
-      ${tiles}</div>
+    html: `
+      <div class="sky-note-bar">
+        <div>
+          <b>${ic('sunCloud')} SkyMood weather &amp; time</b>
+          <small>${skyCfg.enabled ? (skyCfg.place ? `Active · ${esc(skyCfg.place.name)}` : 'Active · Local sky') : 'Optional for 🌦️ themes'}</small>
+        </div>
+        <button class="btn ghost small-btn" id="bgSkyBtn">${skyCfg.enabled ? 'Configure' : 'Enable'}</button>
+      </div>
+      ${curDef.sky && skyCfg.enabled ? `
+        <label class="sky-note-opt">
+          <input type="checkbox" id="noteLiveChk" ${cur.live !== false ? 'checked' : ''}>
+          <span>Follow live weather &amp; time on this page</span>
+        </label>` : ''}
+      <div class="bg-grid">
+        <button class="bg-tile photo${cur.id === 'photo' ? ' on' : ''}" data-bg="photo"><span class="bg-prev" data-prev="photo">${ic('image')}</span><small>${cur.id === 'photo' ? 'Change photo' : 'Your photo'}</small></button>
+        ${tiles}
+      </div>
       ${cur.id === 'photo' ? '<div class="flabel">Dim photo</div><div id="dimSl"></div>' : ''}`,
   });
+
   for (const p of $$('[data-prev]', s.body)) {
+    const tag = p.querySelector('.bg-sky-tag');
     if (p.dataset.prev === 'photo') {
-      if (cur.id === 'photo' && cur.blob) { paintBg(p, cur, { still: true, photoUrl: Store.blobUrlSync(cur.blob) }); }
+      if (cur.id === 'photo' && cur.blob) paintBg(p, cur, { still: true, photoUrl: Store.blobUrlSync(cur.blob) });
       continue;
     }
-    paintBg(p, { id: p.dataset.prev }, { still: true, withPage: true });
+    paintBg(p, { id: p.dataset.prev, live: true }, { still: true, withPage: true });
+    if (tag) p.appendChild(tag);
   }
+
+  const skyBtn = s.body.querySelector('#bgSkyBtn');
+  if (skyBtn) {
+    skyBtn.addEventListener('click', () => {
+      s.close().then(() => api.openThemeSheet && api.openThemeSheet());
+    });
+  }
+  const liveChk = s.body.querySelector('#noteLiveChk');
+  if (liveChk) {
+    liveChk.addEventListener('change', () => {
+      setBg({ ...note.bg, live: liveChk.checked });
+    });
+  }
+
   s.body.addEventListener('click', e => {
     const b = e.target.closest('[data-bg]');
     if (!b) return;
     if (b.dataset.bg === 'photo') { E.bgIn.click(); return; }
-    setBg({ id: b.dataset.bg });
+    setBg({ id: b.dataset.bg, live: true });
     for (const t of $$('.bg-tile', s.body)) t.classList.toggle('on', t === b);
   });
   const dim = s.body.querySelector('#dimSl');
@@ -1404,11 +1902,11 @@ function dateSheet() {
   let d = note.date ? parseYmd(note.date) : new Date();
   let y = d.getFullYear(), m = d.getMonth();
   const s = UI.openSheet({
-    title: 'Attach to a date',
+    title: 'Link to a calendar date',
     html: `<div class="mini-cal">
         <div class="mc-head"><button class="icon-btn" data-nav="-1" aria-label="Previous month">${ic('chevl')}</button><b id="mcTitle"></b><button class="icon-btn" data-nav="1" aria-label="Next month">${ic('chevr')}</button></div>
         <div class="cal-dow">${dowHtml()}</div><div class="cal-grid small" id="mcGrid"></div></div>
-      <div class="dlg-actions"><button class="btn ghost" data-a="none">${note.date ? 'Remove date' : 'No date'}</button><button class="btn primary" data-a="today">Today</button></div>`,
+      <div class="dlg-actions"><button class="btn ghost" data-a="none">${note.date ? 'Unlink date' : 'No date'}</button><button class="btn primary" data-a="today">Today</button></div>`,
   });
   const draw = () => {
     s.body.querySelector('#mcTitle').textContent = `${MONTHS[m]} ${y}`;
@@ -1419,7 +1917,7 @@ function dateSheet() {
     note.date = ds;
     changed();
     s.close();
-    UI.toast(ds ? `Attached to ${fmtShort(ds)} in ${Store.calById(note.calendarId).name}` : 'Date removed');
+    UI.toast(ds ? `Linked to ${fmtShort(ds)}` : 'Date unlinked');
   };
   s.body.addEventListener('click', e => {
     const nav = e.target.closest('[data-nav]');
@@ -1431,35 +1929,21 @@ function dateSheet() {
   });
 }
 
-function calendarSheet() {
-  blurText();
-  const s = UI.openSheet({
-    title: 'Calendar',
-    html: `<div class="cal-list">${Store.S.calendars.map(c => `<button class="cal-row${c.id === note.calendarId ? ' on' : ''}" data-cal="${c.id}"><span class="cal-emo" style="--c:${esc(c.color)}">${esc(c.emoji)}</span><span>${esc(c.name)}</span>${c.id === note.calendarId ? ic('check') : ''}</button>`).join('')}
-      <button class="cal-row add" data-cal="new"><span class="cal-emo">${ic('plus')}</span><span>New calendar</span></button></div>`,
-  });
-  s.body.addEventListener('click', e => {
-    const b = e.target.closest('[data-cal]');
-    if (!b) return;
-    if (b.dataset.cal === 'new') {
-      s.close().then(() => api.newCalendar(c => { note.calendarId = c.id; changed(); }));
-      return;
-    }
-    note.calendarId = b.dataset.cal;
-    changed();
-    s.close();
-  });
-}
-
 function moreSheet() {
   blurText();
+  const caseCfg = PC.getCaseConfig();
+  const folder = Store.folderById(note.folderId);
   const s = UI.openSheet({
     title: '',
     html: `<div class="menu">
-      <button data-m="date">${ic('cal')}<span>${note.date ? `Attached to ${fmtShort(note.date)}` : 'Attach to a date'}</span></button>
+      <button data-m="case">${ic('bag')}<span>Customize pencil case &amp; simple mode (${caseCfg.simpleMode ? 'Simple' : 'Pencil case'})</span></button>
+      <button data-m="addPage">${ic('pagePlus')}<span>Add extra page (${pages.length} page${pages.length > 1 ? 's' : ''})</span></button>
+      <button data-m="folder">${ic('folder')}<span>${folder ? `Group: ${esc(folder.name)}` : 'Move to group / notebook'}</span></button>
+      <button data-m="pin">${ic('pin')}<span>${note.pinned ? 'Unpin note' : 'Pin note to top'}</span></button>
+      <button data-m="date">${ic('link')}<span>${note.date ? `Linked to ${fmtShort(note.date)}` : 'Link to calendar date'}</span></button>
       <button data-m="dup">${ic('copy')}<span>Duplicate note</span></button>
       <button data-m="copy">${ic('text')}<span>Copy text</span></button>
-      <button data-m="clear">${ic('eraser')}<span>Clear all drawing</span></button>
+      <button data-m="clear">${ic('eraser')}<span>Clear page drawing</span></button>
       <button data-m="del" class="danger">${ic('trash')}<span>Delete note</span></button></div>`,
   });
   s.body.addEventListener('click', async e => {
@@ -1467,19 +1951,26 @@ function moreSheet() {
     if (!b) return;
     const m = b.dataset.m;
     await s.close();
+    if (m === 'case') PC.openCaseCustomizeSheet(() => mountPencilCase());
+    if (m === 'addPage') addExtraPage();
+    if (m === 'folder') api.moveToFolder && api.moveToFolder(note);
+    if (m === 'pin') runToolAction('pin');
     if (m === 'date') dateSheet();
     if (m === 'dup') {
       commitTextNow();
-      const copy = { ...note, id: uid(), title: note.title ? `${note.title} (copy)` : '', created: Date.now(), updated: Date.now(), pinned: false };
+      const base = buildSavedNote();
+      const copy = { ...base, id: uid(), title: base.title ? `${base.title} (copy)` : '', created: Date.now(), updated: Date.now(), pinned: false };
+      if (copy.pages) copy.pages = copy.pages.map((p, i) => ({ ...p, id: uid(), title: i === 0 ? copy.title : p.title }));
       await Store.saveNote(copy);
       api.openNote(copy.id);
     }
     if (m === 'copy') {
-      const text = [note.title, E.body.innerText.replace(/​/g, '')].filter(Boolean).join('\n\n');
+      commitCurrentPage();
+      const text = pages.map(p => [p.title, (p.html || '').replace(/<[^>]+>/g, '\n').replace(/\u200b/g, '').trim()].filter(Boolean).join('\n')).filter(Boolean).join('\n\n---\n\n');
       try { await navigator.clipboard.writeText(text); UI.toast('Copied'); } catch { UI.toast('Copy is not available here'); }
     }
     if (m === 'clear') {
-      if (!note.strokes.length) { UI.toast('Nothing drawn yet'); return; }
+      if (!note.strokes.length) { UI.toast('Nothing drawn on this page'); return; }
       note.strokes = [];
       requestRender(true);
       changed({ measure: true });

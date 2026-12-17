@@ -1,18 +1,19 @@
-// Cozy backgrounds. Each one is a base CSS background plus decorative layers.
+// Cozy note backgrounds. Each one is a base CSS background plus decorative layers.
 // Decor uses container-query units (cqmin/cqw/cqh) so the same markup works full-screen and as a tiny thumbnail.
+// Note: Ringed planet ('saturn') has been removed; many themes now optionally follow SkyMood live weather & time.
 
 import { rng } from './util.js';
+import * as SkyMood from './skymood.js';
 
 const uri = s => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(s)}`;
 const svg = (vb, body, extra = '') => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vb}" ${extra}>${body}</svg>`;
-const img = (src, style) => `<img class="dc" alt="" draggable="false" src="${src}" style="${style}">`;
+const img = (src, style, cls = 'dc') => `<img class="${cls}" alt="" draggable="false" src="${src}" style="${style}">`;
 const f2 = n => Math.round(n * 100) / 100;
 
 /* ---------- artwork ---------- */
 
 const STAR = 'M50 6l12.9 27.7 30.3 3.6-22.4 20.8 6 30L50 73.2 23.2 88.1l6-30L6.8 37.3l30.3-3.6z';
 const goldStar = uri(svg('0 0 100 100', `<path d="${STAR}" fill="#f5c542" stroke="#f5c542" stroke-width="8" stroke-linejoin="round"/><path d="${STAR}" fill="#ffd968" transform="translate(50 46) scale(.45) translate(-50 -50)" opacity=".55"/>`));
-const paleStar = uri(svg('0 0 100 100', `<path d="${STAR}" fill="#fff1c2" stroke="#fff1c2" stroke-width="8" stroke-linejoin="round"/>`));
 const sparkle = uri(svg('0 0 100 100', '<path d="M50 4C53 38 62 47 96 50 62 53 53 62 50 96 47 62 38 53 4 50 38 47 47 38 50 4z" fill="#fff3c4"/>'));
 
 const crescent = uri(svg('0 0 200 200', `
@@ -33,30 +34,6 @@ const fullMoon = (c1 = '#fff6d8', c2 = '#f1d98f', glow = '#fff1b0') => uri(svg('
 <circle cx="100" cy="100" r="42" fill="url(#f)"/>
 <circle cx="86" cy="90" r="8" fill="#000" opacity=".06"/><circle cx="112" cy="112" r="11" fill="#000" opacity=".05"/><circle cx="110" cy="84" r="5" fill="#000" opacity=".06"/>`));
 
-const ringPlanet = uri(svg('0 0 300 300', `
-<defs>
- <linearGradient id="p" x1="0" y1="0" x2="0" y2="1">
-  <stop offset="0" stop-color="#f7ead0"/><stop offset=".22" stop-color="#ead6ad"/><stop offset=".34" stop-color="#f4e3c2"/>
-  <stop offset=".48" stop-color="#d7bd92"/><stop offset=".6" stop-color="#eedcb7"/><stop offset=".78" stop-color="#c9ad80"/><stop offset="1" stop-color="#a88c63"/>
- </linearGradient>
- <radialGradient id="s" cx=".3" cy=".28" r=".95"><stop offset=".42" stop-color="#000" stop-opacity="0"/><stop offset=".9" stop-color="#000" stop-opacity=".82"/></radialGradient>
- <clipPath id="back"><rect x="-50" y="-50" width="400" height="200"/></clipPath>
- <clipPath id="front"><rect x="-50" y="150" width="400" height="200"/></clipPath>
- <g id="rings" fill="none">
-  <ellipse cx="150" cy="150" rx="146" ry="36" stroke="#8a7656" stroke-width="3" opacity=".7"/>
-  <ellipse cx="150" cy="150" rx="136" ry="33" stroke="#cdb68f" stroke-width="12" opacity=".85"/>
-  <ellipse cx="150" cy="150" rx="124" ry="30" stroke="#e7c873" stroke-width="2" opacity=".9"/>
-  <ellipse cx="150" cy="150" rx="114" ry="27.5" stroke="#b39b75" stroke-width="9" opacity=".75"/>
-  <ellipse cx="150" cy="150" rx="102" ry="25" stroke="#6f5d45" stroke-width="5" opacity=".6"/>
- </g>
-</defs>
-<g transform="rotate(-32 150 150)">
- <use href="#rings" clip-path="url(#back)"/>
- <circle cx="150" cy="150" r="72" fill="url(#p)"/>
-</g>
-<circle cx="150" cy="150" r="72" fill="url(#s)"/>
-<g transform="rotate(-32 150 150)"><use href="#rings" clip-path="url(#front)"/></g>`));
-
 function pines(seed, n, hmin, hmax, color, H = 160) {
   const r = rng(seed);
   let d = '';
@@ -67,7 +44,37 @@ function pines(seed, n, hmin, hmax, color, H = 160) {
   }
   return `<path d="${d}" fill="${color}"/>`;
 }
+
 const forest = uri(svg('0 0 400 160', `${pines(3, 13, 60, 110, '#10261f')}${pines(9, 10, 40, 80, '#08140f')}<rect y="150" width="400" height="10" fill="#08140f"/>`, 'preserveAspectRatio="xMidYMax slice"'));
+const forestSoft = uri(svg('0 0 400 170', `${pines(11, 14, 58, 108, '#2d5736')}${pines(29, 11, 42, 82, '#1d3c25')}<rect y="158" width="400" height="12" fill="#1d3c25"/>`, 'preserveAspectRatio="xMidYMax slice"'));
+
+const leafBough = uri(svg('0 0 260 190', `
+<g opacity=".92">
+  <path d="M270 -6 C220 26 175 46 116 74 M192 38 C166 24 148 16 126 18 M158 54 C144 82 134 102 108 118" fill="none" stroke="#3c5e2c" stroke-width="4.2" stroke-linecap="round"/>
+  <ellipse cx="222" cy="14" rx="22" ry="10" fill="#7aa84d" transform="rotate(-24 222 14)"/>
+  <ellipse cx="186" cy="18" rx="20" ry="9" fill="#9bc561" transform="rotate(-38 186 18)"/>
+  <ellipse cx="146" cy="24" rx="18" ry="8" fill="#8bb957" transform="rotate(-14 146 24)"/>
+  <ellipse cx="204" cy="48" rx="21" ry="9.5" fill="#63903d" transform="rotate(14 204 48)"/>
+  <ellipse cx="164" cy="54" rx="19" ry="8.5" fill="#86b353" transform="rotate(-18 164 54)"/>
+  <ellipse cx="122" cy="70" rx="18" ry="8" fill="#9cc665" transform="rotate(-26 122 70)"/>
+  <ellipse cx="140" cy="92" rx="17" ry="8" fill="#6d9943" transform="rotate(28 140 92)"/>
+  <ellipse cx="106" cy="116" rx="16" ry="7.5" fill="#82b04f" transform="rotate(18 106 116)"/>
+  <ellipse cx="242" cy="40" rx="19" ry="8.5" fill="#547d33" transform="rotate(24 242 40)"/>
+</g>`));
+
+const pressedFern = uri(svg('0 0 240 340', `
+<g opacity=".52" fill="#4f6d4a" stroke="#4f6d4a">
+  <path d="M120 330 Q114 210 128 32" fill="none" stroke-width="2.4" stroke-linecap="round"/>
+  ${[0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map(i => {
+    const y = 290 - i * 26;
+    const s = 1 - i * 0.075;
+    const w = 44 * s;
+    return `<path d="M120 ${y} Q${120 - w * 0.6} ${y - 10} ${120 - w} ${y - 4} Q${120 - w * 0.5} ${y + 6} 120 ${y + 2}Z" stroke="none"/>
+            <path d="M122 ${y - 8} Q${122 + w * 0.6} ${y - 18} ${122 + w} ${y - 12} Q${122 + w * 0.5} ${y - 2} 122 ${y - 6}Z" stroke="none"/>`;
+  }).join('')}
+  <circle cx="52" cy="76" r="14" fill="none" stroke-width="1.2" opacity=".45"/>
+  <circle cx="52" cy="76" r="5" fill="#8ea87e" stroke="none" opacity=".5"/>
+</g>`));
 
 const cabin = uri(svg('0 0 400 200', `
 <defs><radialGradient id="w"><stop offset="0" stop-color="#ffd27a" stop-opacity=".7"/><stop offset="1" stop-color="#ffd27a" stop-opacity="0"/></radialGradient></defs>
@@ -85,6 +92,33 @@ ${pines(21, 7, 34, 60, '#1b2a3f', 128).replace('<path', '<path opacity=".9"')}
 </g>
 <path d="M0 172 Q140 150 260 168 T400 160 V200 H0z" fill="#ffffff"/>`, 'preserveAspectRatio="xMidYMax slice"'));
 
+const lakeShore = uri(svg('0 0 400 220', `
+<path d="M0 105 Q70 52 145 86 T300 68 Q355 56 400 84 V140 H0Z" fill="#2c4154" opacity=".65"/>
+<path d="M0 120 Q90 88 185 112 T400 104 V145 H0Z" fill="#1e3140" opacity=".82"/>
+${pines(7, 15, 22, 46, '#14232d', 142)}
+<rect y="140" width="400" height="80" fill="#132535" opacity=".62"/>
+<path d="M20 158 H110 M150 170 H270 M80 186 H210 M240 198 H360 M40 206 H150" stroke="#ffffff" stroke-opacity=".22" stroke-width="2" stroke-linecap="round"/>`, 'preserveAspectRatio="xMidYMax slice"'));
+
+const cafeWindow = uri(svg('0 0 400 600', `
+<defs>
+ <linearGradient id="wd" x1="0" x2="1"><stop offset="0" stop-color="#3c2618"/><stop offset=".5" stop-color="#523522"/><stop offset="1" stop-color="#2e1c11"/></linearGradient>
+</defs>
+<path d="M0 0 H400 V600 H0 Z M26 24 V510 H374 V24 Z" fill="url(#wd)" fill-rule="evenodd" opacity=".88"/>
+<rect x="195" y="24" width="10" height="486" fill="#3a2417" opacity=".72"/>
+<rect x="26" y="274" width="348" height="10" fill="#3a2417" opacity=".72"/>
+<rect x="0" y="508" width="400" height="92" fill="#2c1b12" opacity=".92"/>
+<rect x="0" y="506" width="400" height="6" fill="#7c553b" opacity=".55"/>`, 'preserveAspectRatio="none"'));
+
+const greenhouseFrame = uri(svg('0 0 400 600', `
+<g fill="none" stroke="#e8efe4" stroke-opacity=".42" stroke-width="5">
+ <path d="M20 600 V170 Q20 30 200 30 Q380 30 380 170 V600"/>
+ <path d="M110 600 V110 M290 600 V110 M20 220 H380 M20 390 H380"/>
+</g>
+<g opacity=".72">
+ <path d="M0 540 Q70 500 130 535 T280 520 T400 545 V600 H0Z" fill="#214029"/>
+ <path d="M0 562 Q90 535 190 560 T400 555 V600 H0Z" fill="#172e1d"/>
+</g>`, 'preserveAspectRatio="none"'));
+
 const blossom = (x, y, s) => `<g transform="translate(${x} ${y}) scale(${s})">${[0, 72, 144, 216, 288].map(a => `<ellipse cx="0" cy="-7" rx="5.4" ry="7.4" fill="#ffc3d3" transform="rotate(${a})"/>`).join('')}<circle r="3" fill="#ff8fb0"/></g>`;
 const branch = uri(svg('0 0 220 150', `
 <path d="M-10 20 C40 30 70 50 110 58 S170 80 214 96" fill="none" stroke="#6d4c41" stroke-width="7" stroke-linecap="round"/>
@@ -92,7 +126,9 @@ const branch = uri(svg('0 0 220 150', `
 ${blossom(112, 18, 1.3)}${blossom(98, 50, 1)}${blossom(150, 66, 1.2)}${blossom(178, 112, 1.1)}${blossom(205, 92, .9)}${blossom(36, 80, 1.2)}${blossom(56, 36, .9)}${blossom(126, 60, .8)}`));
 const petal = uri(svg('0 0 20 20', '<path d="M10 1C16 6 17 13 10 19 3 13 4 6 10 1z" fill="#ffc6d6"/><path d="M10 1l-1.4 3.2L10 3.4l1.4.8z" fill="#ffe2ea"/>'));
 
-const cloud = (o = .9) => uri(svg('0 0 200 90', `<defs><filter id="b"><feGaussianBlur stdDeviation="3"/></filter></defs><g filter="url(#b)" fill="#ffe9f0" opacity="${o}"><ellipse cx="60" cy="58" rx="46" ry="20"/><circle cx="82" cy="40" r="26"/><circle cx="118" cy="46" r="22"/><ellipse cx="128" cy="60" rx="56" ry="18"/></g>`));
+const mapleLeaf = (col = '#e06438') => uri(svg('0 0 32 32', `<path d="M16 2 L19 10 L27 8 L22 15 L29 19 L20 21 L22 28 L16 24 L10 28 L12 21 L3 19 L10 15 L5 8 L13 10 Z" fill="${col}"/>`));
+
+const cloud = (o = .9, col = '#ffe9f0') => uri(svg('0 0 200 90', `<defs><filter id="b"><feGaussianBlur stdDeviation="3"/></filter></defs><g filter="url(#b)" fill="${col}" opacity="${o}"><ellipse cx="60" cy="58" rx="46" ry="20"/><circle cx="82" cy="40" r="26"/><circle cx="118" cy="46" r="22"/><ellipse cx="128" cy="60" rx="56" ry="18"/></g>`));
 
 const waves = uri(svg('0 0 400 120', `
 <path d="M0 40 Q50 30 100 40 T200 40 T300 40 T400 40 V120 H0z" fill="#0d3049"/>
@@ -126,9 +162,46 @@ const mug = uri(svg('0 0 200 230', `
 <path d="M100 170 c-14 -10 -20 -16 -20 -24 a9 9 0 0 1 20 -4 a9 9 0 0 1 20 4 c0 8 -6 14 -20 24z" fill="#e8798f"/>
 <ellipse cx="100" cy="222" rx="80" ry="7" fill="#000" opacity=".25"/>`));
 
+const auroraSvg = uri(svg('0 0 400 320', `
+<defs>
+ <linearGradient id="a1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3cffb5" stop-opacity=".6"/><stop offset=".5" stop-color="#4fd2ff" stop-opacity=".45"/><stop offset="1" stop-color="#a56dff" stop-opacity=".1"/></linearGradient>
+ <linearGradient id="a2" x1="1" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6ef2a8" stop-opacity=".5"/><stop offset=".6" stop-color="#b47cff" stop-opacity=".42"/><stop offset="1" stop-color="#48b8ff" stop-opacity="0"/></linearGradient>
+ <filter id="ab"><feGaussianBlur stdDeviation="12"/></filter>
+</defs>
+<path d="M-20 150 Q80 40 190 120 T420 70 V210 Q290 150 180 200 T-20 240 Z" fill="url(#a1)" filter="url(#ab)"/>
+<path d="M-20 90 Q110 180 230 90 T420 140 V250 Q280 210 160 250 T-20 200 Z" fill="url(#a2)" filter="url(#ab)"/>`, 'preserveAspectRatio="none"'));
+
+const bambooSvg = uri(svg('0 0 260 400', `
+<g stroke="#5b7c65" stroke-linecap="round" opacity=".32">
+ <path d="M210 400 V0" stroke-width="10"/>
+ <path d="M202 320 H218 M202 240 H218 M202 160 H218 M202 80 H218" stroke="#3f5b48" stroke-width="2.5"/>
+ <path d="M238 400 V40" stroke-width="6"/>
+ <path d="M233 290 H243 M233 200 H243 M233 110 H243" stroke="#3f5b48" stroke-width="2"/>
+ <g fill="#587a62" stroke="none">
+  <ellipse cx="182" cy="145" rx="26" ry="5" transform="rotate(-24 182 145)"/>
+  <ellipse cx="176" cy="162" rx="22" ry="4.5" transform="rotate(14 176 162)"/>
+  <ellipse cx="192" cy="72" rx="24" ry="4.5" transform="rotate(-32 192 72)"/>
+  <ellipse cx="222" cy="222" rx="20" ry="4" transform="rotate(24 222 222)"/>
+ </g>
+</g>`));
+
+const libraryShelf = uri(svg('0 0 400 130', `
+<g opacity=".72">
+ <rect y="114" width="400" height="16" fill="#2c1910"/>
+ <rect x="14" y="34" width="22" height="80" rx="2" fill="#5e2a24"/>
+ <rect x="38" y="46" width="18" height="68" rx="2" fill="#3a4d3b"/>
+ <rect x="58" y="28" width="24" height="86" rx="2" fill="#7c5628"/>
+ <rect x="84" y="42" width="16" height="72" rx="2" fill="#2d3b52"/>
+ <rect x="104" y="54" width="26" height="60" rx="2" fill="#6b3b34" transform="rotate(-8 117 114)"/>
+ <rect x="274" y="38" width="20" height="76" rx="2" fill="#4f3728"/>
+ <rect x="296" y="26" width="24" height="88" rx="2" fill="#2b453c"/>
+ <rect x="322" y="44" width="18" height="70" rx="2" fill="#7d4a2a"/>
+ <rect x="342" y="32" width="22" height="82" rx="2" fill="#522630"/>
+ <rect x="366" y="48" width="20" height="66" rx="2" fill="#3c3a4f"/>
+</g>`, 'preserveAspectRatio="xMidYMax slice"'));
+
 /* ---------- particles ---------- */
 
-// Static or twinkling dots/stars.
 function dots(n, seed, o = {}) {
   const r = rng(seed);
   const { color = '#fff', min = .25, max = .7, tw = .5, glow = 0, top = 0, bottom = 100 } = o;
@@ -141,7 +214,6 @@ function dots(n, seed, o = {}) {
   return h;
 }
 
-// Image sprites scattered (stars, sparkles).
 function sprites(n, seed, src, o = {}) {
   const r = rng(seed);
   const { min = 3, max = 9, tw = 1, top = 0, bottom = 100, left = 0, right = 100 } = o;
@@ -154,7 +226,6 @@ function sprites(n, seed, src, o = {}) {
   return h;
 }
 
-// Falling / rising particles. Each is a full-height column whose child sits at its top.
 function drift(n, seed, o) {
   const r = rng(seed);
   const { child, dir = 'fall', size = [1, 2], dur = [8, 14], sway = 1.5, spin = 0 } = o;
@@ -187,9 +258,56 @@ function bokeh(n, seed, colors, o = {}) {
   return h;
 }
 
-/* ---------- the list ---------- */
+/* ---------- the list (Ringed planet removed, SkyMood + new cozy themes added!) ---------- */
 
 export const BGS = [
+  // SkyMood Live Weather & Time Capable Themes
+  {
+    id: 'live-forest', name: 'Forest canopy', ui: 'light', ink: '#263322', sky: true,
+    base: 'radial-gradient(120% 70% at 22% 8%, #edf4d8 0%, #c8dcb2 45%, #8bb078 100%)',
+    html: (sky) => {
+      if (sky) {
+        return SkyMood.buildWeatherOverlayHtml(sky, { dense: true }) +
+          img(leafBough, 'right:-4cqmin;top:-2cqmin;width:66cqmin;opacity:.88') +
+          img(sky.isNight ? forest : forestSoft, 'left:0;bottom:0;width:100%;height:30cqh;object-fit:cover;object-position:bottom') +
+          (sky.isNight && sky.cond === 'CLEAR' ? fireflies(18, 91) : '');
+      }
+      return bokeh(12, 81, ['#f7ffd8', '#d9f0a8', '#fff8ce'], { min: 7, max: 18, top: 4, bottom: 55 }) +
+        img(leafBough, 'right:-4cqmin;top:-2cqmin;width:66cqmin') +
+        img(forestSoft, 'left:0;bottom:0;width:100%;height:28cqh;object-fit:cover;object-position:bottom');
+    },
+  },
+  {
+    id: 'live-sky', name: 'Open sky', ui: 'light', ink: '#223044', sky: true,
+    base: 'linear-gradient(180deg, #6ba5dc 0%, #9ac7eb 48%, #d9e8f5 84%, #f4e6d2 100%)',
+    html: (sky) => {
+      if (sky) return SkyMood.buildWeatherOverlayHtml(sky, { dense: true });
+      return img(cloud(.88, '#ffffff'), 'left:-8cqmin;top:16cqh;width:68cqmin') +
+        img(cloud(.72, '#ffffff'), 'right:-12cqmin;top:36cqh;width:78cqmin') +
+        img(cloud(.58, '#fff7ec'), 'left:18cqmin;top:62cqh;width:62cqmin');
+    },
+  },
+  {
+    id: 'live-lake', name: 'Lakeside', ui: 'dark', ink: '#eef5fb', sky: true,
+    base: 'linear-gradient(180deg, #2b4e73 0%, #5c7fa1 45%, #c59b86 78%, #20374c 100%)',
+    html: (sky) => (sky ? SkyMood.buildWeatherOverlayHtml(sky, { dense: true }) : dots(24, 62, { min: .18, max: .42, tw: .5, bottom: 40 })) +
+      img(lakeShore, 'left:0;bottom:0;width:100%;height:38cqh;object-fit:cover;object-position:bottom'),
+  },
+  {
+    id: 'live-cafe', name: 'Café window', ui: 'dark', ink: '#fff4e6', sky: true,
+    base: 'linear-gradient(180deg, #3c5678 0%, #68819e 46%, #d9a77e 82%, #3a2316 100%)',
+    html: (sky) => (sky ? SkyMood.buildWeatherOverlayHtml(sky, { dense: true }) : bokeh(10, 64, ['#ffcf96', '#ffaa72', '#fff0c8'], { min: 6, max: 14, top: 35, bottom: 78 })) +
+      img(cafeWindow, 'inset:0;width:100%;height:100%'),
+  },
+  {
+    id: 'live-garden', name: 'Greenhouse', ui: 'light', ink: '#26392c', sky: true,
+    base: 'linear-gradient(180deg, #c6e1d3 0%, #e4f0e2 55%, #b9d3b8 100%)',
+    html: (sky) => (sky ? SkyMood.buildWeatherOverlayHtml(sky, { dense: false }) : '') +
+      img(greenhouseFrame, 'inset:0;width:100%;height:100%') +
+      img(leafBough, 'right:-6cqmin;top:-2cqmin;width:54cqmin;opacity:.72'),
+  },
+
+  // Classic & New Cozy Themes
   {
     id: 'starry', name: 'Starry night', ui: 'dark', ink: '#f4efe3',
     base: 'radial-gradient(130% 80% at 75% 8%, #243a77 0%, #1a2c60 45%, #142452 100%)',
@@ -198,10 +316,58 @@ export const BGS = [
       dots(28, 11, { color: '#f7c948', min: .5, max: 1.3, tw: .7, glow: .6 }),
   },
   {
-    id: 'saturn', name: 'Ringed planet', ui: 'dark', ink: '#f1ede6',
-    base: 'radial-gradient(120% 80% at 85% 100%, #1b1610 0%, #060606 55%, #000 100%)',
-    html: () => dots(150, 5, { min: .15, max: .5, tw: .3 }) + dots(8, 6, { min: .6, max: .9, tw: 1, glow: .8 }) +
-      img(ringPlanet, 'right:-30cqmin;bottom:-12cqmin;width:115cqmin'),
+    id: 'botanical', name: 'Pressed botanical', ui: 'light', ink: '#323a2c',
+    base: 'radial-gradient(120% 90% at 50% 0%, #faf6ec 0%, #f2ead9 65%, #e7dcc5 100%)',
+    html: () => img(pressedFern, 'right:-8cqmin;bottom:-4cqmin;width:56cqmin') +
+      img(pressedFern, 'left:-14cqmin;top:6cqh;width:44cqmin;transform:rotate(164deg);opacity:.38'),
+  },
+  {
+    id: 'parchment', name: 'Vintage parchment', ui: 'light', ink: '#3c2d1f',
+    base: 'radial-gradient(120% 90% at 50% 45%, #f6ecd7 0%, #ead8b7 72%, #d6be93 100%)',
+    page: 'repeating-linear-gradient(180deg, transparent 0 31px, rgba(139,105,64,.16) 31px 32px) 0 6px, radial-gradient(120% 90% at 50% 45%, #f7eedb 0%, #ecdab9 100%)',
+    html: () => '',
+  },
+  {
+    id: 'aurora', name: 'Aurora borealis', ui: 'dark', ink: '#eafbf5',
+    base: 'linear-gradient(180deg, #060d1c 0%, #0b1c30 48%, #102a38 100%)',
+    html: () => dots(65, 73, { min: .15, max: .48, tw: .55, bottom: 60 }) +
+      img(auroraSvg, 'left:0;top:2cqh;width:100%;height:56cqh;opacity:.92') +
+      img(forest, 'left:0;bottom:0;width:100%;height:28cqh;object-fit:cover;object-position:bottom'),
+  },
+  {
+    id: 'autumn', name: 'Autumn maple', ui: 'dark', ink: '#fff1e4',
+    base: 'linear-gradient(180deg, #3c1f1a 0%, #6b3022 48%, #a6522e 82%, #cf7a3e 100%)',
+    html: () => bokeh(12, 88, ['#ffba6b', '#ff8e52', '#ffe0a3'], { min: 6, max: 16, top: 20, bottom: 85 }) +
+      drift(22, 89, { child: r => `<img src="${mapleLeaf(['#e85a30', '#f08b33', '#c83e28', '#f5b841'][Math.floor(r() * 4)])}" alt="" style="width:1em">`, size: [2.2, 3.8], dur: [11, 19], sway: 3, spin: 260 }),
+  },
+  {
+    id: 'library', name: 'Starlit library', ui: 'dark', ink: '#f8ecdc',
+    base: 'radial-gradient(90% 60% at 50% 18%, #5b3b24 0%, #2e1d13 52%, #180f0a 100%)',
+    html: () => bokeh(10, 92, ['#ffd58c', '#ffae5c', '#ffe8b8'], { min: 6, max: 16, top: 0, bottom: 45 }) +
+      img(libraryShelf, 'left:0;bottom:0;width:100%;height:24cqh;object-fit:cover;object-position:bottom'),
+  },
+  {
+    id: 'matcha', name: 'Matcha cream', ui: 'light', ink: '#2c3d2a',
+    base: 'linear-gradient(180deg, #f3f6ea 0%, #e4edd6 58%, #d2e0be 100%)',
+    html: () => bokeh(10, 94, ['#ffffff', '#eef6df', '#c6daab'], { min: 10, max: 24, top: 0, bottom: 100 }),
+  },
+  {
+    id: 'washi', name: 'Washi grid', ui: 'light', ink: '#31362e',
+    base: 'linear-gradient(#e5e2d5, #d9d5c5)',
+    page: 'linear-gradient(rgba(116,134,104,.16) 1px, transparent 1px) 0 0 / 22px 22px, linear-gradient(90deg, rgba(116,134,104,.16) 1px, transparent 1px) 0 0 / 22px 22px, #f7f4eb',
+    html: () => '',
+  },
+  {
+    id: 'bamboo', name: 'Misty bamboo', ui: 'light', ink: '#23362a',
+    base: 'linear-gradient(180deg, #eff5f0 0%, #dcebe0 60%, #c4dbc9 100%)',
+    html: () => img(bambooSvg, 'right:-4cqmin;bottom:0;height:88cqh;width:auto'),
+  },
+  {
+    id: 'clouds', name: 'Cloud nine', ui: 'light', ink: '#2d3a52',
+    base: 'linear-gradient(180deg, #c6def7 0%, #dfecfa 52%, #fae9ee 100%)',
+    html: () => img(cloud(.95, '#ffffff'), 'left:-12cqmin;top:14cqh;width:72cqmin') +
+      img(cloud(.85, '#fff8fb'), 'right:-14cqmin;top:38cqh;width:82cqmin') +
+      img(cloud(.78, '#ffffff'), 'left:12cqmin;bottom:6cqh;width:74cqmin'),
   },
   {
     id: 'rain', name: 'Rainy window', ui: 'dark', ink: '#eef3f8',
@@ -217,37 +383,38 @@ export const BGS = [
       img(candle, 'left:6cqmin;bottom:-2cqmin;width:24cqmin'),
   },
   {
-    id: 'fireflies', name: 'Firefly forest', ui: 'dark', ink: '#eaf6e6',
+    id: 'fireflies', name: 'Firefly forest', ui: 'dark', ink: '#eaf6e6', sky: true,
     base: 'linear-gradient(180deg, #0a1714 0%, #0f2420 50%, #143326 100%)',
-    html: () => img(fullMoon('#f7f5e6', '#dfe3c4', '#e9f2c8'), 'left:6cqmin;top:7cqh;width:34cqmin;opacity:.9') +
-      dots(40, 14, { min: .15, max: .4, tw: .4, bottom: 45 }) +
+    html: (sky) => (sky ? SkyMood.buildWeatherOverlayHtml(sky, { dense: true }) : img(fullMoon('#f7f5e6', '#dfe3c4', '#e9f2c8'), 'left:6cqmin;top:7cqh;width:34cqmin;opacity:.9') +
+      dots(40, 14, { min: .15, max: .4, tw: .4, bottom: 45 })) +
       img(forest, 'left:0;bottom:0;width:100%;height:34cqh;object-fit:cover;object-position:bottom') +
       fireflies(28, 15),
   },
   {
-    id: 'snow', name: 'Snowy cabin', ui: 'dark', ink: '#f2f6ff',
+    id: 'snow', name: 'Snowy cabin', ui: 'dark', ink: '#f2f6ff', sky: true,
     base: 'linear-gradient(180deg, #121a30 0%, #1f2f52 55%, #3a4f78 100%)',
-    html: () => img(fullMoon(), 'right:4cqmin;top:6cqh;width:36cqmin') + dots(40, 18, { min: .15, max: .45, tw: .5, bottom: 50 }) +
+    html: (sky) => (sky ? SkyMood.buildWeatherOverlayHtml(sky, { dense: true }) : img(fullMoon(), 'right:4cqmin;top:6cqh;width:36cqmin') + dots(40, 18, { min: .15, max: .45, tw: .5, bottom: 50 })) +
       img(cabin, 'left:0;bottom:0;width:100%;height:30cqh;object-fit:cover;object-position:bottom') +
-      drift(60, 19, { child: r => `<i style="width:1em;height:1em;border-radius:50%;background:#fff;opacity:${f2(.5 + r() * .5)}"></i>`, size: [.5, 1.4], dur: [9, 18], sway: 2.5 }),
+      (!sky ? drift(60, 19, { child: r => `<i style="width:1em;height:1em;border-radius:50%;background:#fff;opacity:${f2(.5 + r() * .5)}"></i>`, size: [.5, 1.4], dur: [9, 18], sway: 2.5 }) : ''),
   },
   {
-    id: 'sakura', name: 'Sakura', ui: 'light', ink: '#4b2a36',
+    id: 'sakura', name: 'Sakura', ui: 'light', ink: '#4b2a36', sky: true,
     base: 'linear-gradient(180deg, #fff0f3 0%, #fcdbe5 60%, #f8c9d7 100%)',
-    html: () => img(branch, 'left:-4cqmin;top:-2cqmin;width:70cqmin') +
+    html: (sky) => (sky ? SkyMood.buildWeatherOverlayHtml(sky, { dense: false }) : '') +
+      img(branch, 'left:-4cqmin;top:-2cqmin;width:70cqmin') +
       drift(26, 21, { child: () => `<img src="${petal}" alt="" style="width:1em">`, size: [2, 3.6], dur: [10, 18], sway: 3, spin: 300 }),
   },
   {
-    id: 'dusk', name: 'Lavender dusk', ui: 'dark', ink: '#fff3f0',
+    id: 'dusk', name: 'Lavender dusk', ui: 'dark', ink: '#fff3f0', sky: true,
     base: 'linear-gradient(180deg, #1f1538 0%, #3f2657 32%, #7b466f 62%, #d98a78 88%, #f0b28b 100%)',
-    html: () => dots(30, 31, { min: .2, max: .55, tw: .6, bottom: 35 }) +
-      img(cloud(.9), 'left:-10cqmin;top:52cqh;width:70cqmin') + img(cloud(.7), 'right:-14cqmin;top:64cqh;width:80cqmin') + img(cloud(.6), 'left:20cqmin;top:80cqh;width:66cqmin'),
+    html: (sky) => (sky ? SkyMood.buildWeatherOverlayHtml(sky, { dense: true }) : dots(30, 31, { min: .2, max: .55, tw: .6, bottom: 35 }) +
+      img(cloud(.9), 'left:-10cqmin;top:52cqh;width:70cqmin') + img(cloud(.7), 'right:-14cqmin;top:64cqh;width:80cqmin') + img(cloud(.6), 'left:20cqmin;top:80cqh;width:66cqmin')),
   },
   {
-    id: 'ocean', name: 'Moonlit sea', ui: 'dark', ink: '#eaf6ff',
+    id: 'ocean', name: 'Moonlit sea', ui: 'dark', ink: '#eaf6ff', sky: true,
     base: 'linear-gradient(180deg, #08162a 0%, #0f2b45 52%, #0e3350 60%, #0a2338 100%)',
-    html: () => img(fullMoon('#fffdf0', '#e5e9f0', '#d6e6ff'), 'left:calc(50% - 22cqmin);top:12cqh;width:44cqmin') +
-      dots(40, 41, { min: .15, max: .45, tw: .5, bottom: 50 }) +
+    html: (sky) => (sky ? SkyMood.buildWeatherOverlayHtml(sky, { dense: true }) : img(fullMoon('#fffdf0', '#e5e9f0', '#d6e6ff'), 'left:calc(50% - 22cqmin);top:12cqh;width:44cqmin') +
+      dots(40, 41, { min: .15, max: .45, tw: .5, bottom: 50 })) +
       img(waves, 'left:0;bottom:0;width:100%;height:42cqh') +
       (() => { const r = rng(42); let h = ''; for (let i = 0; i < 22; i++) { const w = 3 + r() * 10; h += `<span class="pt tw" style="border-radius:2px;left:calc(50% + ${f2((r() - .5) * 26 - w / 2)}cqmin);top:${f2(60 + r() * 36)}%;width:${f2(w)}cqmin;height:.45cqmin;background:#fff6d6;--d:${f2(1 + r() * 2)}s;--dl:-${f2(r() * 3)}s"></span>`; } return h; })(),
   },
@@ -279,9 +446,13 @@ export const BGS = [
 
 export const PHOTO = { id: 'photo', name: 'Your photo', ui: 'dark', ink: '#ffffff' };
 
-export const bgById = id => (id === 'photo' ? PHOTO : BGS.find(b => b.id === id) || BGS[0]);
+export const bgById = id => {
+  if (id === 'photo') return PHOTO;
+  if (id === 'saturn') return BGS.find(b => b.id === 'starry') || BGS[0];
+  return BGS.find(b => b.id === id) || BGS[0];
+};
 
-// Fill element `el` with background `bg` ({ id, blob, dim }). photoUrl is the resolved blob URL for photo backgrounds.
+// Fill element `el` with background `bg` ({ id, blob, dim, live }).
 export function paintBg(el, bg, { still = false, photoUrl = '', withPage = false } = {}) {
   const def = bgById(bg && bg.id);
   el.classList.add('bg');
@@ -290,9 +461,23 @@ export function paintBg(el, bg, { still = false, photoUrl = '', withPage = false
     const dim = bg.dim ?? .25;
     el.style.background = photoUrl ? `#000 url("${photoUrl}") center / cover no-repeat` : '#222';
     el.innerHTML = `<span class="dim" style="background:rgba(0,0,0,${dim})"></span>`;
-  } else {
-    el.style.background = def.base;
-    el.innerHTML = def.html() + (withPage && def.page ? `<span class="pg" style="background:${def.page}"></span>` : '');
+    return def;
   }
-  return def;
+
+  // Optional SkyMood live weather & time mode for weather-capable note themes
+  const skyCfg = SkyMood.getConfig();
+  const useLive = !!(def.sky && skyCfg.enabled && bg && bg.live !== false);
+  const sky = useLive ? SkyMood.getSkyState(skyCfg) : null;
+
+  if (sky) {
+    el.style.background = sky.gradient;
+    el.innerHTML = def.html(sky) + (withPage && def.page ? `<span class="pg" style="background:${def.page}"></span>` : '');
+    const ui = sky.ui;
+    const ink = ui === 'light' ? '#1f2b22' : '#f4f6f9';
+    return { ...def, ui, ink, liveActive: true };
+  }
+
+  el.style.background = def.base;
+  el.innerHTML = def.html(null) + (withPage && def.page ? `<span class="pg" style="background:${def.page}"></span>` : '');
+  return { ...def, liveActive: false };
 }
