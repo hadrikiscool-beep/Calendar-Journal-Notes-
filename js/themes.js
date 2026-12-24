@@ -1,15 +1,16 @@
-// Menu themes (Forest, Cozy Midnight, Sakura Garden, Lakeside Cabin, Seaside Cove, Warm Cafe, Sky Mood)
-// with optional SkyMood live weather & time integration.
+// Menu Themes: Page 1 (Standard crafted themes) & Page 2 (PixelCore WebGL2 animated editions — Pro/Personal).
+// Each menu theme also ships its own unique custom-designed physical calendar frame!
 
-import { $, $$, esc, ic, debounce } from './util.js';
+import { $, $$, esc, ic } from './util.js';
 import * as Store from './store.js';
 import * as UI from './ui.js';
-import * as SkyMood from './skymood.js';
+import * as Monetize from './monetize.js';
+import { pixelSceneForMenu, mountPixelScene, unmountPixelScene, renderPixelThumb } from './pixelcore-scenes.js';
 
 const uri = s => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(s)}`;
 const svg = (vb, body, extra = '') => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vb}" ${extra}>${body}</svg>`;
 
-/* ---------- menu scenery SVGs ---------- */
+/* ---------- Standard Menu Backdrop Scenery ---------- */
 
 const FOREST_LEAVES = uri(svg('0 0 320 220', `
 <g>
@@ -26,9 +27,7 @@ const FOREST_LEAVES = uri(svg('0 0 320 220', `
 </g>`));
 
 const FOREST_SIDE_TREES = uri(svg('0 0 400 720', `
-<defs>
- <filter id="fb"><feGaussianBlur stdDeviation="5"/></filter>
-</defs>
+<defs><filter id="fb"><feGaussianBlur stdDeviation="5"/></filter></defs>
 <g filter="url(#fb)" opacity=".42">
  <rect x="-14" y="0" width="54" height="720" fill="#3a4c28"/>
  <rect x="364" y="0" width="52" height="720" fill="#2e3f21"/>
@@ -59,388 +58,267 @@ export const MENU_THEMES = [
   {
     id: 'forest',
     name: 'Sunlit Forest',
-    desc: 'Woodland canopy, deckled paper & warm wood',
+    desc: 'Botanical deckled calendar & warm wood',
     ui: 'light',
-    sky: true,
     swatch: 'linear-gradient(145deg, #c9dea4 0%, #6d9946 48%, #214e2e 100%)',
     themeColor: '#dce6c8',
-    backdrop: (sky) => {
-      if (sky) {
-        return {
-          bg: sky.gradient,
-          ui: sky.ui,
-          html: SkyMood.buildWeatherOverlayHtml(sky, { dense: true }) +
-            `<img class="mbg-side" src="${FOREST_SIDE_TREES}" alt="" style="opacity:${sky.isNight ? '.32' : '.55'}">` +
-            `<img class="mbg-bough" src="${FOREST_LEAVES}" alt="" style="filter:${sky.isNight ? 'brightness(.58) saturate(.8)' : 'none'}">`,
-        };
-      }
-      return {
-        bg: 'radial-gradient(125% 75% at 18% 8%, #f3f7df 0%, #d5e4be 40%, #a9c48d 78%, #85a46d 100%)',
-        ui: 'light',
-        html: `<img class="mbg-side" src="${FOREST_SIDE_TREES}" alt=""><img class="mbg-bough" src="${FOREST_LEAVES}" alt="">`,
-      };
-    },
-  },
-  {
-    id: 'midnight',
-    name: 'Cozy Midnight',
-    desc: 'Warm dark walnut, amber glow & quiet night',
-    ui: 'dark',
-    sky: false,
-    swatch: 'linear-gradient(145deg, #2b231e 0%, #151210 62%, #c49a0a 100%)',
-    themeColor: '#0e0c0b',
     backdrop: () => ({
-      bg: 'radial-gradient(110% 60% at 50% 0%, #241d17 0%, #100e0d 55%, #0b0a09 100%)',
-      ui: 'dark',
-      html: '',
+      bg: 'radial-gradient(125% 75% at 18% 8%, #f3f7df 0%, #d5e4be 40%, #a9c48d 78%, #85a46d 100%)',
+      html: `<img class="mbg-side" src="${FOREST_SIDE_TREES}" alt=""><img class="mbg-bough" src="${FOREST_LEAVES}" alt="">`,
     }),
   },
   {
     id: 'sakura',
     name: 'Sakura Garden',
-    desc: 'Cherry blossoms, washi paper & rosewood',
+    desc: 'Spiral ribbon calendar & cherry blossoms',
     ui: 'light',
-    sky: true,
     swatch: 'linear-gradient(145deg, #fff0f4 0%, #f7bfd2 55%, #8a4459 100%)',
     themeColor: '#fbe8ee',
-    backdrop: (sky) => {
-      if (sky) {
-        return {
-          bg: sky.gradient,
-          ui: sky.ui,
-          html: SkyMood.buildWeatherOverlayHtml(sky, { dense: false }) +
-            `<img class="mbg-bough" src="${SAKURA_BOUGH}" alt="" style="filter:${sky.isNight ? 'brightness(.65)' : 'none'}">`,
-        };
-      }
-      return {
-        bg: 'linear-gradient(180deg, #fff3f6 0%, #fce0e9 52%, #f4c8d8 100%)',
-        ui: 'light',
-        html: `<img class="mbg-bough" src="${SAKURA_BOUGH}" alt="">`,
-      };
-    },
-  },
-  {
-    id: 'cabin',
-    name: 'Lakeside Cabin',
-    desc: 'Mountain ridge, warm cedar & parchment',
-    ui: 'dark',
-    sky: true,
-    swatch: 'linear-gradient(145deg, #2c435a 0%, #5b6d7c 50%, #9b6b47 100%)',
-    themeColor: '#1b2836',
-    backdrop: (sky) => {
-      if (sky) {
-        return {
-          bg: sky.gradient,
-          ui: sky.ui,
-          html: SkyMood.buildWeatherOverlayHtml(sky, { dense: true }) +
-            `<img class="mbg-bottom" src="${CABIN_RIDGE}" alt="">`,
-        };
-      }
-      return {
-        bg: 'linear-gradient(180deg, #1b2c3d 0%, #2b4459 48%, #5b636a 78%, #222e36 100%)',
-        ui: 'dark',
-        html: `<img class="mbg-bottom" src="${CABIN_RIDGE}" alt="">`,
-      };
-    },
-  },
-  {
-    id: 'ocean',
-    name: 'Seaside Cove',
-    desc: 'Coastal horizon, driftwood & sea-salt linen',
-    ui: 'light',
-    sky: true,
-    swatch: 'linear-gradient(145deg, #d7eef8 0%, #6baec8 52%, #194d66 100%)',
-    themeColor: '#cde6f2',
-    backdrop: (sky) => {
-      if (sky) {
-        return {
-          bg: sky.gradient,
-          ui: sky.ui,
-          html: SkyMood.buildWeatherOverlayHtml(sky, { dense: true }) +
-            `<img class="mbg-bottom" src="${OCEAN_HORIZON}" alt="">`,
-        };
-      }
-      return {
-        bg: 'linear-gradient(180deg, #d9eff9 0%, #a5d3e8 48%, #5d9eb8 84%, #2d6680 100%)',
-        ui: 'light',
-        html: `<img class="mbg-bottom" src="${OCEAN_HORIZON}" alt="">`,
-      };
-    },
-  },
-  {
-    id: 'cafe',
-    name: 'Warm Café',
-    desc: 'Oat parchment, espresso ink & brass trim',
-    ui: 'light',
-    sky: false,
-    swatch: 'linear-gradient(145deg, #f6ede0 0%, #d4b898 55%, #5c3d28 100%)',
-    themeColor: '#efe4d4',
     backdrop: () => ({
-      bg: 'radial-gradient(120% 80% at 50% 0%, #fbf5eb 0%, #ede0cc 60%, #dcc7ab 100%)',
-      ui: 'light',
+      bg: 'linear-gradient(180deg, #fff3f6 0%, #fce0e9 52%, #f4c8d8 100%)',
+      html: `<img class="mbg-bough" src="${SAKURA_BOUGH}" alt="">`,
+    }),
+  },
+  {
+    id: 'midnight',
+    name: 'Cozy Midnight',
+    desc: 'Gold-foil leather planner & starry hush',
+    ui: 'dark',
+    swatch: 'linear-gradient(145deg, #2b231e 0%, #151210 62%, #c49a0a 100%)',
+    themeColor: '#0e0c0b',
+    backdrop: () => ({
+      bg: 'radial-gradient(110% 60% at 50% 0%, #241d17 0%, #100e0d 55%, #0b0a09 100%)',
       html: '',
     }),
   },
   {
-    id: 'skymood',
-    name: 'Sky Mood',
-    desc: 'Living atmospheric sky following weather & time',
+    id: 'cabin',
+    name: 'Lakeside Cabin',
+    desc: 'Timber clipboard calendar & cedar warmth',
     ui: 'dark',
-    sky: true,
-    swatch: 'linear-gradient(145deg, #3c6fb5 0%, #d89674 58%, #1d2645 100%)',
-    themeColor: '#1f365c',
-    backdrop: (sky) => {
-      const s = sky || SkyMood.getSkyState({ ...SkyMood.getConfig(), enabled: true });
-      return {
-        bg: s.gradient,
-        ui: s.ui,
-        html: SkyMood.buildWeatherOverlayHtml(s, { dense: true }),
-      };
-    },
+    swatch: 'linear-gradient(145deg, #2c435a 0%, #5b6d7c 50%, #9b6b47 100%)',
+    themeColor: '#1b2836',
+    backdrop: () => ({
+      bg: 'linear-gradient(180deg, #1b2c3d 0%, #2b4459 48%, #5b636a 78%, #222e36 100%)',
+      html: `<img class="mbg-bottom" src="${CABIN_RIDGE}" alt="">`,
+    }),
+  },
+  {
+    id: 'ocean',
+    name: 'Seaside Cove',
+    desc: 'Driftwood rope-hung linen calendar',
+    ui: 'light',
+    swatch: 'linear-gradient(145deg, #d7eef8 0%, #6baec8 52%, #194d66 100%)',
+    themeColor: '#cde6f2',
+    backdrop: () => ({
+      bg: 'linear-gradient(180deg, #d9eff9 0%, #a5d3e8 48%, #5d9eb8 84%, #2d6680 100%)',
+      html: `<img class="mbg-bottom" src="${OCEAN_HORIZON}" alt="">`,
+    }),
+  },
+  {
+    id: 'cafe',
+    name: 'Warm Café',
+    desc: 'Stitched espresso ledger & brass tabs',
+    ui: 'light',
+    swatch: 'linear-gradient(145deg, #f6ede0 0%, #d4b898 55%, #5c3d28 100%)',
+    themeColor: '#efe4d4',
+    backdrop: () => ({
+      bg: 'radial-gradient(120% 80% at 50% 0%, #fbf5eb 0%, #ede0cc 60%, #dcc7ab 100%)',
+      html: '',
+    }),
   },
 ];
 
-export function getMenuThemeId() {
-  return Store.getKv('menuTheme', 'forest');
+/* ====================================================================== */
+/* Unique Custom Physical Calendar Decorations per Menu Theme             */
+/* ====================================================================== */
+
+export function calendarDecorHtml(themeId) {
+  if (themeId === 'sakura') {
+    // Original rose-gold wire coil rings + botanical sakura corner sprays
+    return `<div class="cal-deco cal-deco-sakura" aria-hidden="true">
+      <div class="cd-coils">${'<i></i>'.repeat(10)}</div>
+      <svg class="cd-corner tl" viewBox="0 0 84 84"><path d="M8 74C10 42 22 20 56 12" fill="none" stroke="#8a5a58" stroke-width="2" stroke-linecap="round"/><g fill="#f9bfd0" stroke="#cf7f96" stroke-width="1"><circle cx="24" cy="24" r="7"/><circle cx="38" cy="18" r="5"/><circle cx="15" cy="40" r="4.5"/></g><circle cx="24" cy="24" r="2.2" fill="#d96b8c"/></svg>
+      <svg class="cd-corner tr" viewBox="0 0 84 84"><path d="M18 14C42 14 62 24 74 52" fill="none" stroke="#c87a92" stroke-width="2" stroke-linecap="round"/><path d="M46 18c8-7 17-4 14 4-3 6-12 2-14-4zm0 0c-9-5-16 1-11 8 4 5 11-2 11-8z" fill="#f7b3c7" stroke="#b9647e" stroke-width="1.2"/></svg>
+      <svg class="cd-corner bl" viewBox="0 0 84 84"><path d="M10 18C12 46 26 68 62 74" fill="none" stroke="#8a5a58" stroke-width="1.8" stroke-linecap="round"/><ellipse cx="22" cy="56" rx="6" ry="3" fill="#9bc28c" transform="rotate(-30 22 56)"/><circle cx="32" cy="66" r="5.5" fill="#f9bfd0" stroke="#cf7f96" stroke-width="1"/></svg>
+      <svg class="cd-corner br" viewBox="0 0 84 84"><path d="M74 20C70 48 56 68 22 74" fill="none" stroke="#8a5a58" stroke-width="1.8" stroke-linecap="round"/><ellipse cx="60" cy="56" rx="6" ry="3" fill="#9bc28c" transform="rotate(30 60 56)"/><circle cx="50" cy="66" r="5.5" fill="#f9bfd0" stroke="#cf7f96" stroke-width="1"/></svg>
+    </div>`;
+  }
+  if (themeId === 'forest') {
+    // Deckled handmade botanical paper with pressed fern sprigs & wood-pin header
+    return `<div class="cal-deco cal-deco-forest" aria-hidden="true">
+      <span class="cd-wood-pin"></span>
+      <svg class="cd-corner tl" viewBox="0 0 80 80"><path d="M10 64C14 38 28 20 52 12" fill="none" stroke="#5b7844" stroke-width="1.8" stroke-linecap="round"/><ellipse cx="22" cy="36" rx="7" ry="3" fill="#7ba157" opacity=".7" transform="rotate(-35 22 36)"/><ellipse cx="36" cy="22" rx="6.5" ry="2.8" fill="#8fb365" opacity=".7" transform="rotate(-20 36 22)"/></svg>
+      <svg class="cd-corner br" viewBox="0 0 80 80"><path d="M70 16C66 42 52 60 28 68" fill="none" stroke="#5b7844" stroke-width="1.8" stroke-linecap="round"/><ellipse cx="58" cy="44" rx="7" ry="3" fill="#7ba157" opacity=".7" transform="rotate(145 58 44)"/><ellipse cx="44" cy="58" rx="6.5" ry="2.8" fill="#8fb365" opacity=".7" transform="rotate(160 44 58)"/></svg>
+    </div>`;
+  }
+  if (themeId === 'midnight') {
+    // Stitched dark leather & gold-foil corner brackets + crescent seal
+    return `<div class="cal-deco cal-deco-midnight" aria-hidden="true">
+      <span class="cd-brass-corner tl"></span><span class="cd-brass-corner tr"></span>
+      <span class="cd-brass-corner bl"></span><span class="cd-brass-corner br"></span>
+      <svg class="cd-crest" viewBox="0 0 60 20"><path d="M8 10h14M38 10h14" stroke="#d8ad45" stroke-width="1.2" opacity=".6"/><path d="M32 4a6 6 0 100 12 4.5 4.5 0 110-12z" fill="#e6be58"/></svg>
+    </div>`;
+  }
+  if (themeId === 'cabin') {
+    // Timber wall clipboard with twin antique brass binder clips & bottom pine border
+    return `<div class="cal-deco cal-deco-cabin" aria-hidden="true">
+      <div class="cd-clips"><i></i><i></i></div>
+      <div class="cd-timber-bar"></div>
+    </div>`;
+  }
+  if (themeId === 'ocean') {
+    // Driftwood top dowel hung with braided twine + subtle sea wave rule
+    return `<div class="cal-deco cal-deco-ocean" aria-hidden="true">
+      <div class="cd-driftwood"><i></i><i></i></div>
+      <svg class="cd-wave-foot" viewBox="0 0 320 14" preserveAspectRatio="none"><path d="M0 7Q20 1 40 7T80 7T120 7T160 7T200 7T240 7T280 7T320 7" fill="none" stroke="#4d8da6" stroke-width="1.6" opacity=".42"/></svg>
+    </div>`;
+  }
+  if (themeId === 'cafe') {
+    // Stitched vintage café ledger with brass rivets & subtle espresso cup watermark
+    return `<div class="cal-deco cal-deco-cafe" aria-hidden="true">
+      <span class="cd-rivet tl"></span><span class="cd-rivet tr"></span>
+      <span class="cd-rivet bl"></span><span class="cd-rivet br"></span>
+      <span class="cd-coffee-ring"></span>
+    </div>`;
+  }
+  return '';
+}
+
+/* ====================================================================== */
+/* Active Menu Theme Persistence & Application                            */
+/* ====================================================================== */
+
+export function getMenuThemeConfig() {
+  const saved = Store.getKv('menuTheme', 'forest');
+  const mode = Store.getKv('menuThemeMode', 'standard'); // 'standard' | 'pixel'
+  const id = MENU_THEMES.some(t => t.id === saved) ? saved : 'forest';
+  return { id, mode: mode === 'pixel' && Monetize.isProUnlocked() ? 'pixel' : 'standard' };
 }
 
 export function getMenuTheme() {
-  const id = getMenuThemeId();
+  const { id } = getMenuThemeConfig();
   return MENU_THEMES.find(t => t.id === id) || MENU_THEMES[0];
 }
 
-export async function setMenuTheme(id) {
+export async function setMenuTheme(id, mode = 'standard') {
   await Store.setKv('menuTheme', id);
+  await Store.setKv('menuThemeMode', mode);
   applyMenuTheme();
 }
 
 export function applyMenuTheme() {
-  const theme = getMenuTheme();
-  const skyCfg = SkyMood.getConfig();
-  const useLive = !!(theme.sky && (skyCfg.enabled || theme.id === 'skymood'));
-  const sky = useLive ? SkyMood.getSkyState(skyCfg) : null;
-  const bd = theme.backdrop(sky);
+  const { id, mode } = getMenuThemeConfig();
+  const theme = MENU_THEMES.find(t => t.id === id) || MENU_THEMES[0];
+  const bgEl = $('#menuBg');
+  const pxScene = mode === 'pixel' ? pixelSceneForMenu(theme.id) : null;
+  const ui = pxScene ? pxScene.ui : theme.ui;
 
   document.body.dataset.menuTheme = theme.id;
-  document.body.dataset.menuUi = bd.ui;
-  document.body.classList.toggle('sky-live', !!useLive);
+  document.body.dataset.menuUi = ui;
+  document.body.dataset.menuMode = mode;
 
-  const bgEl = $('#menuBg');
   if (bgEl) {
     bgEl.classList.add('bg');
-    bgEl.style.background = bd.bg;
-    bgEl.innerHTML = bd.html;
+    if (pxScene) {
+      mountPixelScene(bgEl, pxScene.id, { still: false });
+    } else {
+      unmountPixelScene(bgEl);
+      const bd = theme.backdrop();
+      bgEl.style.background = bd.bg;
+      bgEl.innerHTML = bd.html;
+    }
   }
 
-  // Update theme-color meta when not inside editor
+  // Mount unique calendar physical decoration
+  const calDeco = $('#calDecor');
+  if (calDeco) calDeco.innerHTML = calendarDecorHtml(theme.id);
+
   if (!document.body.classList.contains('editing')) {
     const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.content = bd.ui === 'dark' ? '#12151c' : theme.themeColor;
-  }
-
-  // Update subtle SkyMood live weather pill if present
-  const pill = $('#skyPill');
-  if (pill) {
-    if (useLive && sky) {
-      const placeLbl = sky.place ? sky.place.name : 'Local sky';
-      const tempLbl = sky.tempC !== null ? ` ${sky.tempC}°C` : '';
-      pill.hidden = false;
-      pill.innerHTML = `<span>${sky.condIcon}</span><b>${esc(placeLbl)}${esc(tempLbl)}</b><small>${esc(sky.condLabel)} · ${esc(sky.timeStr)}</small>`;
-    } else {
-      pill.hidden = true;
-    }
+    if (meta) meta.content = ui === 'dark' ? '#12151c' : theme.themeColor;
   }
 }
 
 /* ====================================================================== */
-/* Theme & SkyMood Settings Bottom Sheet                                  */
+/* Two-Page Menu Theme Picker (Page 1: Standard · Page 2: PixelCore ✨)   */
 /* ====================================================================== */
 
-const TIME_OPTS = [
-  ['auto', 'Live clock'],
-  ['dawn', 'Dawn'],
-  ['morning', 'Morning'],
-  ['noon', 'Noon'],
-  ['golden', 'Golden hr'],
-  ['dusk', 'Dusk'],
-  ['night', 'Night'],
-];
-
-const COND_OPTS = [
-  ['auto', 'Live'],
-  ['CLEAR', '☀️ Clear'],
-  ['PARTLY_CLOUDY', '⛅ Partly'],
-  ['CLOUDY', '☁️ Cloudy'],
-  ['FOG', '🌫️ Fog'],
-  ['DRIZZLE', '🌦️ Drizzle'],
-  ['RAIN', '🌧️ Rain'],
-  ['SNOW', '❄️ Snow'],
-  ['STORM', '⛈️ Storm'],
-];
-
 export function openThemeSheet(onUpdated) {
+  const cur = getMenuThemeConfig();
+  let page = cur.mode; // 'standard' | 'pixel'
+
   const s = UI.openSheet({
-    title: 'Themes & SkyMood',
+    title: 'Menu Themes',
     cls: 'tall',
-    html: '<div id="themeSheetRoot" class="theme-sheet"></div>',
+    html: `<div class="seg" id="mtTabs">
+        <button data-mtab="standard" class="${page === 'standard' ? 'on' : ''}">Standard</button>
+        <button data-mtab="pixel" class="${page === 'pixel' ? 'on' : ''}">PixelCore ✨${Monetize.hasPaywall() ? ' 🔒' : ''}</button>
+      </div>
+      <div id="themeSheetRoot" class="theme-sheet"></div>`,
   });
+
   const root = s.body.querySelector('#themeSheetRoot');
 
   const render = () => {
-    const curId = getMenuThemeId();
-    const cfg = SkyMood.getConfig();
-    const sky = SkyMood.getSkyState(cfg);
+    const active = getMenuThemeConfig();
+    const locked = Monetize.hasPaywall();
+    for (const b of $$('[data-mtab]', s.body)) b.classList.toggle('on', b.dataset.mtab === page);
 
-    root.innerHTML = `
-      <div class="flabel">Menu theme</div>
-      <div class="mtheme-grid">
-        ${MENU_THEMES.map(t => `
-          <button class="mtheme-card${t.id === curId ? ' on' : ''}" data-mt="${t.id}">
-            <span class="mtheme-sw" style="background:${t.swatch}">
-              ${t.sky ? '<i class="mtheme-sky" title="Supports live weather & time">☁️</i>' : ''}
-            </span>
-            <b>${esc(t.name)}</b>
-            <small>${esc(t.desc)}</small>
-          </button>`).join('')}
-      </div>
-
-      <div class="sky-box">
-        <div class="sky-box-head">
-          <div>
-            <b>${ic('sunCloud')} SkyMood Weather &amp; Time</b>
-            <small>Optionally adapt supported menu &amp; note themes to real weather and sun position.</small>
-          </div>
-          <label class="toggle">
-            <input type="checkbox" id="skyToggle" ${cfg.enabled ? 'checked' : ''}>
-            <span class="toggle-track"></span>
-          </label>
-        </div>
-
-        <div class="sky-controls${cfg.enabled ? '' : ' dimmed'}">
-          <div class="sky-place-row">
-            <div class="sky-place-info">
-              ${cfg.place
-                ? `<b>${ic('pinLoc')} ${esc(cfg.place.display || cfg.place.name)}</b>
-                   <small>${sky.condIcon} ${sky.tempC !== null ? `${sky.tempC}°C · ` : ''}${esc(sky.condLabel)} · ${esc(sky.phaseLabel)} (${esc(sky.timeStr)})</small>`
-                : `<b>${ic('pinLoc')} No place set yet</b><small>Search a city below to follow its live weather &amp; local time.</small>`}
-            </div>
-            ${cfg.place ? `<button class="icon-btn" id="skyRefresh" aria-label="Refresh weather">${ic('sync')}</button>` : ''}
-          </div>
-
-          <div class="sky-search">
-            <input type="search" id="skySearchIn" placeholder="Search city (e.g. Manila, Tokyo)…" autocomplete="off">
-            <button class="btn ghost small-btn" id="skySearchBtn">Find</button>
-          </div>
-          <div id="skyResults" class="sky-results"></div>
-
-          <details class="sky-preview-acc"${sky.previewActive ? ' open' : ''}>
-            <summary>Try time &amp; weather preview ${sky.previewActive ? '(Active)' : '(Optional)'}</summary>
-            <div class="flabel">Time of day</div>
-            <div class="pill-wrap">
-              ${TIME_OPTS.map(([k, lbl]) => `<button class="mini-pill${cfg.previewTime === k ? ' on' : ''}" data-pt="${k}">${esc(lbl)}</button>`).join('')}
-            </div>
-            <div class="flabel">Weather mood</div>
-            <div class="pill-wrap">
-              ${COND_OPTS.map(([k, lbl]) => `<button class="mini-pill${cfg.previewCond === k ? ' on' : ''}" data-pc="${k}">${esc(lbl)}</button>`).join('')}
-            </div>
-          </details>
-        </div>
-      </div>
-    `;
-
-    bindSheetEvents();
-  };
-
-  const doSearch = async () => {
-    const inp = root.querySelector('#skySearchIn');
-    const out = root.querySelector('#skyResults');
-    const q = inp.value.trim();
-    if (!q) { out.innerHTML = ''; return; }
-    out.innerHTML = '<div class="sky-res-msg">Searching places…</div>';
-    try {
-      const list = await SkyMood.searchPlaces(q);
-      if (!list.length) {
-        out.innerHTML = '<div class="sky-res-msg">No matching places found.</div>';
-        return;
-      }
-      out.innerHTML = list.map((p, i) => `
-        <button class="sky-res-item" data-pi="${i}">
-          <b>${esc(p.name)}</b>
-          <small>${esc([p.admin, p.country].filter(Boolean).join(', '))}</small>
-        </button>`).join('');
-      out._list = list;
-    } catch {
-      out.innerHTML = '<div class="sky-res-msg">Could not reach Open-Meteo right now.</div>';
+    if (page === 'standard') {
+      root.innerHTML = `
+        <p class="sheet-hint">Each menu theme also gives your Calendar its own handcrafted physical design.</p>
+        <div class="mtheme-grid">
+          ${MENU_THEMES.map(t => `
+            <button class="mtheme-card${active.id === t.id && active.mode === 'standard' ? ' on' : ''}" data-mt="${t.id}" data-mode="standard">
+              <span class="mtheme-sw" style="background:${t.swatch}"></span>
+              <b>${esc(t.name)}</b>
+              <small>${esc(t.desc)}</small>
+            </button>`).join('')}
+        </div>`;
+    } else {
+      root.innerHTML = `
+        <p class="sheet-hint">Living 2D-lit pixel worlds built with PixelCore—rustling foliage, swaying flower fields, glowing lanterns &amp; animated weather.</p>
+        ${locked ? `<button class="pro-banner" id="mtProBanner"><span>✨ <b>Unlock PixelCore Menu Themes</b><small>One-time Google Play Pro unlock · No account needed</small></span>${ic('lock')}</button>` : ''}
+        <div class="mtheme-grid">
+          ${MENU_THEMES.map(t => {
+            const px = pixelSceneForMenu(t.id);
+            const thumb = renderPixelThumb(px.id);
+            return `<button class="mtheme-card${active.id === t.id && active.mode === 'pixel' ? ' on' : ''}${locked ? ' is-locked' : ''}" data-mt="${t.id}" data-mode="pixel">
+              <span class="mtheme-sw mtheme-px">
+                ${thumb ? `<img class="px-img" src="${thumb}" alt="">` : ''}
+                ${locked ? `<i class="pro-lock-chip">${ic('lock')}</i>` : '<i class="px-badge">LIVE</i>'}
+              </span>
+              <b>${esc(px.name)}</b>
+              <small>${esc(px.desc)}</small>
+            </button>`;
+          }).join('')}
+        </div>`;
     }
   };
 
-  const bindSheetEvents = () => {
-    for (const b of $$('[data-mt]', root)) {
-      b.addEventListener('click', async () => {
-        await setMenuTheme(b.dataset.mt);
-        onUpdated && onUpdated();
+  s.body.addEventListener('click', async e => {
+    const tab = e.target.closest('[data-mtab]');
+    if (tab) { page = tab.dataset.mtab; render(); return; }
+    if (e.target.closest('#mtProBanner')) {
+      Monetize.openPaywallSheet('PixelCore Animated Themes', () => { render(); onUpdated && onUpdated(); });
+      return;
+    }
+    const card = e.target.closest('[data-mt]');
+    if (!card) return;
+    const mode = card.dataset.mode;
+    if (mode === 'pixel' && Monetize.hasPaywall()) {
+      Monetize.openPaywallSheet('PixelCore Animated Themes', async () => {
+        await setMenuTheme(card.dataset.mt, 'pixel');
         render();
-      });
-    }
-    const tog = root.querySelector('#skyToggle');
-    if (tog) {
-      tog.addEventListener('change', async () => {
-        await SkyMood.setConfig({ enabled: tog.checked });
-        if (tog.checked && SkyMood.getConfig().place) await SkyMood.refreshWeather(false);
-        applyMenuTheme();
         onUpdated && onUpdated();
-        render();
       });
+      return;
     }
-    const ref = root.querySelector('#skyRefresh');
-    if (ref) {
-      ref.addEventListener('click', async () => {
-        ref.classList.add('spin');
-        await SkyMood.refreshWeather(true);
-        ref.classList.remove('spin');
-        applyMenuTheme();
-        onUpdated && onUpdated();
-        UI.toast('Weather updated');
-        render();
-      });
-    }
-    const sBtn = root.querySelector('#skySearchBtn');
-    const sIn = root.querySelector('#skySearchIn');
-    if (sBtn) sBtn.addEventListener('click', doSearch);
-    if (sIn) {
-      sIn.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); doSearch(); } });
-    }
-    const resBox = root.querySelector('#skyResults');
-    if (resBox) {
-      resBox.addEventListener('click', async e => {
-        const b = e.target.closest('[data-pi]');
-        if (!b || !resBox._list) return;
-        const p = resBox._list[+b.dataset.pi];
-        UI.toast(`Setting location to ${p.name}…`);
-        await SkyMood.setPlace(p);
-        applyMenuTheme();
-        onUpdated && onUpdated();
-        UI.toast(`SkyMood set to ${p.name}`);
-        render();
-      });
-    }
-    for (const b of $$('[data-pt]', root)) {
-      b.addEventListener('click', async () => {
-        await SkyMood.setConfig({ enabled: true, previewTime: b.dataset.pt });
-        applyMenuTheme();
-        onUpdated && onUpdated();
-        render();
-      });
-    }
-    for (const b of $$('[data-pc]', root)) {
-      b.addEventListener('click', async () => {
-        await SkyMood.setConfig({ enabled: true, previewCond: b.dataset.pc });
-        applyMenuTheme();
-        onUpdated && onUpdated();
-        render();
-      });
-    }
-  };
+    await setMenuTheme(card.dataset.mt, mode);
+    render();
+    onUpdated && onUpdated();
+  });
 
   render();
   return s;

@@ -1,15 +1,18 @@
 // The note editor: rich text, multi-page notes, drawing layer with zoom/rotate, stickers & photos,
-// customizable pull-up pencil case, draggable Undo/Redo/Save circle, Simple Mode, and SkyMood note themes.
-import { $, $$, uid, clamp, debounce, esc, ic, fmtEdited, fmtShort, sanitize, MONTHS, today, parseYmd } from './util.js';
+// tall vertical draggable Undo/Redo/Save oval (with inline Simple Mode & covered naturally by keyboard),
+// top-down wooden stationery drawer, Note Details sheet, padlock locking, and 2-page Standard + PixelCore themes.
+import { $, $$, uid, clamp, debounce, esc, ic, fmtEdited, fmtShort, sanitize, textOf, MONTHS, today, parseYmd } from './util.js';
 import * as Ink from './ink.js';
-import { BGS, bgById, paintBg } from './backgrounds.js';
+import { BGS, PIXEL_BGS, bgById, paintBg, clearBg } from './backgrounds.js';
+import { renderPixelThumb } from './pixelcore-scenes.js';
 import { STICKERS, stickerById, EMOJI } from './stickers.js';
 import { FONTS, SIZE_MIN, SIZE_MAX, SIZE_PRESETS, TEXT_COLORS, HIGHLIGHTS, PEN_COLORS } from './fonts.js';
 import { monthGridHtml, dowHtml } from './calgrid.js';
 import * as UI from './ui.js';
 import * as Store from './store.js';
-import * as SkyMood from './skymood.js';
-import * as PC from './pencilcase.js';
+import * as Drawer from './drawer.js';
+import * as Lock from './lock.js';
+import * as Monetize from './monetize.js';
 
 const PAGE_W = 400;
 const BASE_SIZE = 18;
@@ -30,11 +33,12 @@ let selId = null;
 let savedRange = null;
 let panel = '';              // '' | 'fmt' | 'color'
 let fmtScope = 'text';
-let colorTarget = 'color';   // 'color' | 'backgroundColor'
+let colorTarget = 'color';
 let hist = [], hi = -1, textDirty = false;
-let pcOpen = false;
+let dwOpen = false;
 let simpleExpanded = false;
 let orbPos = null;
+let fullViewportH = innerHeight; // tracks full non-keyboard viewport height so keyboard covers oval naturally
 
 const pen = Object.assign({
   tool: 'pen',
@@ -134,7 +138,6 @@ const TEMPLATE = `
   <button data-s="del">${ic('trash')}<span>Delete</span></button>
 </div>
 
-<!-- Draw & Arrange bottom tool strip (Type mode uses Pencil Case or Simple Mode draggable orb!) -->
 <footer class="ed-bar">
   <div class="bar bar-draw">
     <button data-tool="pen" aria-label="Pen">${ic('pen')}</button>
@@ -153,29 +156,30 @@ const TEMPLATE = `
   </div>
 </footer>
 
-<!-- Pull-up Customizable Pencil Case mount -->
-<div id="pcMount"></div>
+<!-- Top-down Wooden Stationery Drawer mount -->
+<div id="dwMount"></div>
 
-<!-- Draggable Floating Circle: Undo, Redo, Save (+ Simple Mode tool icons when Simple Mode is enabled) -->
-<div id="actionOrb" class="action-orb" role="toolbar" aria-label="Quick actions (drag to move)">
-  <div class="orb-core" id="orbCore">
-    <span class="orb-grip" aria-hidden="true"></span>
-    <div class="orb-row">
-      <button data-act="undo" aria-label="Undo">${ic('undo')}</button>
-      <button data-act="redo" aria-label="Redo">${ic('redo')}</button>
+<!-- Draggable Vertical Oval: Undo, Redo, Save (+ Simple Mode button & icons INSIDE the oval!) -->
+<div id="actionOrb" class="action-oval" role="toolbar" aria-label="Quick actions (drag to move)">
+  <div class="oval-core" id="orbCore">
+    <span class="oval-grip" aria-hidden="true"></span>
+    <button data-act="undo" aria-label="Undo">${ic('undo')}</button>
+    <button data-act="redo" aria-label="Redo">${ic('redo')}</button>
+    <button id="simpleMoreBtn" class="oval-simple-btn" aria-label="Tools" hidden>${ic('sliders')}</button>
+    <div class="oval-simple-icons" id="orbSimpleTray" hidden>
+      <span class="oval-sep"></span>
+      <button data-act="draw" aria-label="Draw">${ic('pen')}</button>
+      <button data-act="fmt" class="aa" aria-label="Text style">Aa</button>
+      <button data-act="color" aria-label="Text colour"><span class="cdot" id="cdot"></span></button>
+      <button data-act="stickers" aria-label="Stickers and photos">${ic('smile')}</button>
+      <button data-act="bg" aria-label="Background">${ic('palette')}</button>
+      <button data-act="pin" id="simplePinBtn" aria-label="Pin note">${ic('pin')}</button>
+      <button data-act="date" id="simpleDateBtn" aria-label="Link date">${ic('link')}</button>
+      <button data-act="lock" id="simpleLockBtn" aria-label="Lock note">${ic('lock')}</button>
+      <button data-act="details" aria-label="Note details">${ic('file')}</button>
+      <button data-act="addPage" aria-label="Add extra page">${ic('pagePlus')}</button>
     </div>
-    <button data-act="done" class="orb-save" aria-label="Save">${ic('check')}</button>
-    <button id="simpleMoreBtn" class="orb-simple-toggle" aria-label="Toggle simple tools" hidden>${ic('sliders')}</button>
-  </div>
-  <div class="orb-simple-tray" id="orbSimpleTray" hidden>
-    <button data-act="draw" aria-label="Draw">${ic('pen')}</button>
-    <button data-act="fmt" class="aa" aria-label="Text style">Aa</button>
-    <button data-act="color" aria-label="Text colour"><span class="cdot" id="cdot"></span></button>
-    <button data-act="stickers" aria-label="Stickers and photos">${ic('smile')}</button>
-    <button data-act="bg" aria-label="Background">${ic('palette')}</button>
-    <button data-act="pin" id="simplePinBtn" aria-label="Pin note">${ic('pin')}</button>
-    <button data-act="date" id="simpleDateBtn" aria-label="Link date">${ic('link')}</button>
-    <button data-act="addPage" aria-label="Add extra page">${ic('pagePlus')}</button>
+    <button data-act="done" class="oval-save" aria-label="Save">${ic('check')}</button>
   </div>
 </div>
 
@@ -198,7 +202,7 @@ export function initEditor(callbacks) {
     'edBack', 'edMore', 'pageCtrl', 'pgPrev', 'pgInd', 'pgLbl', 'pgNext', 'pgAdd',
     'hud', 'hudRot', 'hudZoom', 'hudFinger', 'hudLock', 'drawPanel', 'penColors', 'sizeSl', 'sizeDot', 'sizeLbl',
     'fmtPanel', 'scopeSeg', 'fontList', 'sizeVal', 'fontSl', 'sizePresets', 'colorStrip', 'ctSeg', 'swatches', 'stkBar', 'behindBtn',
-    'pcMount', 'actionOrb', 'orbCore', 'simpleMoreBtn', 'orbSimpleTray', 'simplePinBtn', 'simpleDateBtn',
+    'dwMount', 'actionOrb', 'orbCore', 'simpleMoreBtn', 'orbSimpleTray', 'simplePinBtn', 'simpleDateBtn', 'simpleLockBtn',
     'photoIn', 'bgIn', 'colorIn', 'cdot',
   ]) E[id] = document.getElementById(id);
 
@@ -206,8 +210,7 @@ export function initEditor(callbacks) {
   cache = document.createElement('canvas');
   cctx = cache.getContext('2d');
 
-  // Toolbars, panels, orb, and pencil case must not steal focus from the text.
-  for (const el of $$('.ed-bar, .tpanel, .hud, .stkbar, .ed-top, #actionOrb, #pcMount', root)) {
+  for (const el of $$('.ed-bar, .tpanel, .hud, .stkbar, .ed-top, #actionOrb, #dwMount', root)) {
     el.addEventListener('pointerdown', e => { if (!e.target.closest('input')) e.preventDefault(); });
     el.addEventListener('mousedown', e => { if (!e.target.closest('input')) e.preventDefault(); });
   }
@@ -217,12 +220,20 @@ export function initEditor(callbacks) {
   bindDraw();
   bindBars();
   bindPages();
-  bindActionOrb();
+  bindActionOval();
   buildFmtPanel();
   buildDrawPanel();
-  mountPencilCase();
+  mountDrawer();
 
-  addEventListener('resize', () => { if (note) { layout(); clampOrbToViewport(); } });
+  let lastW = innerWidth;
+  addEventListener('resize', () => {
+    if (innerHeight > fullViewportH || Math.abs(innerWidth - lastW) > 40) {
+      fullViewportH = innerHeight;
+      lastW = innerWidth;
+      if (note) clampOrbToViewport();
+    }
+    if (note) layout();
+  });
   if (window.visualViewport) visualViewport.addEventListener('resize', onViewport);
   document.addEventListener('selectionchange', onSelChange);
   document.addEventListener('keydown', onKey);
@@ -232,15 +243,12 @@ export function initEditor(callbacks) {
 
 export const isOpen = () => !!note;
 export const currentId = () => note && note.id;
-export function refreshTheme() { if (note) renderBg(); }
 
 /* ====================================================================== */
 /* multi-page helpers                                                     */
 /* ====================================================================== */
 
-function curPage() {
-  return pages[pageIdx] || pages[0];
-}
+function curPage() { return pages[pageIdx] || pages[0]; }
 
 function commitCurrentPage() {
   if (!note || !pages.length) return;
@@ -249,7 +257,7 @@ function commitCurrentPage() {
   p.html = note.html || '';
   p.strokes = note.strokes || [];
   p.stickers = note.stickers || [];
-  p.bg = note.bg || { id: 'starry' };
+  p.bg = note.bg || { id: 'forest-canopy' };
   p.style = { ...(note.style || {}) };
 }
 
@@ -264,12 +272,11 @@ function loadPageIntoDom(idx, { animateDir = 0 } = {}) {
   pageIdx = clamp(idx, 0, pages.length - 1);
   const p = curPage();
 
-  // Mirror active page into working note fields so existing text/ink/sticker logic stays unified
   note.title = p.title || '';
   note.html = p.html || '';
   note.strokes = p.strokes || [];
   note.stickers = p.stickers || [];
-  note.bg = p.bg || { id: 'starry' };
+  note.bg = p.bg || { id: 'forest-canopy' };
   note.style = { ...(p.style || {}) };
 
   if (animateDir && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
@@ -303,7 +310,7 @@ function addExtraPage() {
     html: '',
     strokes: [],
     stickers: [],
-    bg: base && base.bg ? { ...base.bg } : { id: 'live-forest' },
+    bg: base && base.bg ? { ...base.bg } : { id: 'forest-canopy' },
     style: base && base.style ? { ...base.style } : {},
   };
   pages.push(np);
@@ -374,8 +381,7 @@ function pagesSheet() {
       await s.close();
       if (!(await UI.confirmDialog(`Delete Page ${idx + 1}?`, { detail: 'Only this page will be removed.' }))) return;
       pages.splice(idx, 1);
-      const nextIdx = Math.min(pageIdx, pages.length - 1);
-      pageIdx = nextIdx;
+      pageIdx = Math.min(pageIdx, pages.length - 1);
       const p = pages[pageIdx];
       note.title = p.title; note.html = p.html; note.strokes = p.strokes; note.stickers = p.stickers; note.bg = p.bg; note.style = p.style;
       loadPageIntoDom(pageIdx);
@@ -408,11 +414,12 @@ export async function openEditor(n, { isNew = false } = {}) {
     style: { ...p0.style },
   };
   await Store.preloadBlobs(note);
+  fullViewportH = Math.max(fullViewportH, innerHeight);
   mode = '';
   applyMode('type');
   closePanels();
-  setPencilCaseOpen(false);
-  applyCaseConfigToUI();
+  setDrawerOpen(false);
+  applyDrawerConfigToUI();
   E.scroller.classList.remove('locked');
   E.title.textContent = note.title || '';
   E.body.innerHTML = sanitize(note.html || '');
@@ -449,7 +456,8 @@ export async function closeEditor({ discard = false } = {}) {
   const empty = discard || !hasAnyContent;
   save.cancel();
   closePanels();
-  setPencilCaseOpen(false);
+  setDrawerOpen(false);
+  clearBg(E.edBg);
   if (empty) await Store.deleteNote(savedCopy.id);
   else await Store.saveNote(savedCopy);
   document.activeElement && document.activeElement.blur && document.activeElement.blur();
@@ -463,45 +471,48 @@ export async function closeEditor({ discard = false } = {}) {
 }
 
 /* ====================================================================== */
-/* pull-up customizable pencil case & simple mode                         */
+/* top-down wooden drawer & simple mode                                   */
 /* ====================================================================== */
 
-function mountPencilCase() {
-  const cfg = PC.getCaseConfig();
-  E.pcMount.innerHTML = PC.renderPencilCaseHtml(cfg);
-  bindPencilCaseGestures();
-  applyCaseConfigToUI();
+function mountDrawer() {
+  const cfg = Drawer.getDrawerConfig();
+  E.dwMount.innerHTML = Drawer.renderDrawerHtml(cfg);
+  bindDrawerGestures();
+  applyDrawerConfigToUI();
 }
 
-function applyCaseConfigToUI() {
-  const cfg = PC.getCaseConfig();
+function applyDrawerConfigToUI() {
+  const cfg = Drawer.getDrawerConfig();
   E.root.dataset.simple = cfg.simpleMode ? '1' : '0';
-  E.pcMount.hidden = !!cfg.simpleMode;
+  E.dwMount.hidden = !!cfg.simpleMode;
   E.simpleMoreBtn.hidden = !cfg.simpleMode;
   E.orbSimpleTray.hidden = !cfg.simpleMode || !simpleExpanded;
   E.actionOrb.classList.toggle('is-simple', !!cfg.simpleMode);
   E.actionOrb.classList.toggle('expanded', !!(cfg.simpleMode && simpleExpanded));
-  if (cfg.simpleMode) setPencilCaseOpen(false);
+  if (cfg.simpleMode) setDrawerOpen(false);
   updateMeta();
   updateColorDot();
   requestAnimationFrame(clampOrbToViewport);
 }
 
-function setPencilCaseOpen(open) {
-  pcOpen = !!open;
-  const dock = $('#pcDock');
+function setDrawerOpen(open) {
+  dwOpen = !!open;
+  const dock = $('#dwDock');
   if (!dock) return;
-  dock.dataset.open = pcOpen ? '1' : '0';
-  const shell = $('#pcShell');
-  if (shell) shell.style.transform = '';
+  dock.dataset.open = dwOpen ? '1' : '0';
+  const body = $('#dwBody');
+  if (body) body.style.transform = '';
+  const hint = $('#dwHintLbl');
+  if (hint) hint.textContent = dwOpen ? 'Slide down to close' : 'Pull up drawer';
 }
 
-function bindPencilCaseGestures() {
-  const dock = $('#pcDock');
-  const handle = $('#pcHandle');
-  const scrim = $('#pcScrim');
-  const shell = $('#pcShell');
-  if (!dock || !handle || !shell) return;
+function bindDrawerGestures() {
+  const dock = $('#dwDock');
+  const handle = $('#dwHandle');
+  const scrim = $('#dwScrim');
+  const body = $('#dwBody');
+  const closeBtn = $('#dwCloseBtn');
+  if (!dock || !handle || !body) return;
 
   let dragging = false, sy = 0, moved = false, startOpen = false;
 
@@ -510,68 +521,68 @@ function bindPencilCaseGestures() {
     dragging = true;
     moved = false;
     sy = e.clientY;
-    startOpen = pcOpen;
+    startOpen = dwOpen;
     try { handle.setPointerCapture(e.pointerId); } catch { /* ignore */ }
-    shell.classList.add('dragging');
+    body.classList.add('dragging');
   });
 
   handle.addEventListener('pointermove', e => {
     if (!dragging) return;
     const dy = e.clientY - sy;
     if (Math.abs(dy) > 6) moved = true;
-    const maxPull = 230;
     if (!startOpen) {
-      const pull = clamp(-dy, 0, maxPull);
-      shell.style.transform = `translateY(${-pull * 0.45}px)`;
+      const pull = clamp(-dy, 0, 260);
+      body.style.transform = `translateY(${-pull * 0.45}px)`;
     } else {
-      const push = clamp(dy, 0, maxPull);
-      shell.style.transform = `translateY(${push * 0.65}px)`;
+      const push = clamp(dy, 0, 260);
+      body.style.transform = `translateY(${push * 0.7}px)`;
     }
   });
 
   const endDrag = e => {
     if (!dragging) return;
     dragging = false;
-    shell.classList.remove('dragging');
+    body.classList.remove('dragging');
     const dy = e.clientY - sy;
-    shell.style.transform = '';
+    body.style.transform = '';
     if (!moved) {
-      setPencilCaseOpen(!pcOpen);
+      setDrawerOpen(!dwOpen);
       return;
     }
-    if (!startOpen && dy < -32) setPencilCaseOpen(true);
-    else if (startOpen && dy > 36) setPencilCaseOpen(false);
-    else setPencilCaseOpen(startOpen);
+    if (!startOpen && dy < -30) setDrawerOpen(true);
+    else if (startOpen && dy > 36) setDrawerOpen(false);
+    else setDrawerOpen(startOpen);
   };
   handle.addEventListener('pointerup', endDrag);
   handle.addEventListener('pointercancel', endDrag);
 
-  if (scrim) scrim.addEventListener('click', () => setPencilCaseOpen(false));
+  if (scrim) scrim.addEventListener('click', () => setDrawerOpen(false));
+  if (closeBtn) closeBtn.addEventListener('click', () => setDrawerOpen(false));
 
   dock.addEventListener('click', e => {
     const b = e.target.closest('[data-act]');
     if (!b) return;
     const act = b.dataset.act;
-    if (act === 'customizeCase') {
-      setPencilCaseOpen(false);
-      PC.openCaseCustomizeSheet(() => { mountPencilCase(); });
+    if (act === 'customizeDrawer') {
+      setDrawerOpen(false);
+      Drawer.openDrawerCustomizeSheet(() => mountDrawer());
       return;
     }
-    setPencilCaseOpen(false);
+    setDrawerOpen(false);
     runToolAction(act);
   });
 }
 
 /* ====================================================================== */
-/* draggable floating Undo / Redo / Save circle                           */
+/* draggable tall vertical oval (keyboard covers it naturally at bottom!) */
 /* ====================================================================== */
 
 function restoreOrbPos() {
-  const saved = Store.getKv('actionOrbPos', null);
+  const saved = Store.getKv('actionOvalPos', null);
   if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) {
     orbPos = { x: saved.x, y: saved.y };
   } else {
-    orbPos = { x: Math.max(12, innerWidth - 116), y: Math.max(80, innerHeight - 230) };
+    orbPos = { x: Math.max(12, innerWidth - 78), y: Math.max(100, fullViewportH - 280) };
   }
   applyOrbPos();
   clampOrbToViewport();
@@ -583,17 +594,20 @@ function applyOrbPos() {
   E.actionOrb.style.top = `${Math.round(orbPos.y)}px`;
 }
 
+// Clamps against fullViewportH (NOT the shrunk keyboard height!) so when the user puts
+// the oval near the bottom, the on-screen keyboard naturally covers it instead of pushing it up.
 function clampOrbToViewport() {
   if (!E.actionOrb || !orbPos) return;
   const r = E.actionOrb.getBoundingClientRect();
-  const w = r.width || 94, h = r.height || 94;
+  const w = r.width || 62, h = r.height || 176;
   const pad = 8;
+  const maxH = Math.max(fullViewportH, innerHeight);
   orbPos.x = clamp(orbPos.x, pad, Math.max(pad, innerWidth - w - pad));
-  orbPos.y = clamp(orbPos.y, 56, Math.max(56, innerHeight - h - pad));
+  orbPos.y = clamp(orbPos.y, 56, Math.max(56, maxH - h - pad));
   applyOrbPos();
 }
 
-function bindActionOrb() {
+function bindActionOval() {
   const orb = E.actionOrb;
   let dragging = false, moved = false, pid = null, sx = 0, sy = 0, ox = 0, oy = 0;
 
@@ -621,8 +635,7 @@ function bindActionOrb() {
     dragging = false;
     orb.classList.remove('grabbing');
     if (moved && orbPos) {
-      Store.setKv('actionOrbPos', orbPos);
-      // Suppress click right after dragging
+      Store.setKv('actionOvalPos', orbPos);
       orb._justDragged = performance.now();
     }
   };
@@ -637,13 +650,31 @@ function bindActionOrb() {
     }
     if (e.target.closest('#simpleMoreBtn')) {
       simpleExpanded = !simpleExpanded;
-      applyCaseConfigToUI();
+      applyDrawerConfigToUI();
       return;
     }
     const b = e.target.closest('[data-act]');
     if (!b) return;
     runToolAction(b.dataset.act);
   });
+}
+
+async function toggleNoteLock() {
+  if (!note) return;
+  if (Lock.isItemLocked(note)) {
+    const res = await Lock.promptUnlockItem(note, 'note');
+    if (!res || !res.unlocked) return;
+    note.lockHash = null;
+    changed({ hist: false });
+    UI.toast('Padlock removed from note');
+  } else {
+    const h = await Lock.promptSetItemLock(note.title || 'this note');
+    if (!h) return;
+    note.lockHash = h;
+    Lock.markUnlocked(note.id);
+    changed({ hist: false });
+    UI.toast('Note locked with padlock');
+  }
 }
 
 function runToolAction(a) {
@@ -673,6 +704,60 @@ function runToolAction(a) {
   }
   if (a === 'date') { closePanels(); dateSheet(); return; }
   if (a === 'addPage') { closePanels(); addExtraPage(); return; }
+  if (a === 'lock') { closePanels(); blurText(); toggleNoteLock(); return; }
+  if (a === 'details') { closePanels(); detailsSheet(); return; }
+}
+
+/* ====================================================================== */
+/* Note Details Sheet (Word count, Char count, Created, Edited, Stats)    */
+/* ====================================================================== */
+
+function countStats(str) {
+  const clean = (str || '').replace(/\u200b/g, '').trim();
+  const words = clean ? clean.split(/\s+/).filter(Boolean).length : 0;
+  const chars = clean.length;
+  const charsNoSpace = clean.replace(/\s+/g, '').length;
+  return { words, chars, charsNoSpace };
+}
+
+function fmtDateFull(ts) {
+  if (!ts) return '—';
+  return new Date(ts).toLocaleString(undefined, {
+    weekday: 'short', month: 'short', day: 'numeric', year: 'numeric',
+    hour: '2-digit', minute: '2-digit',
+  });
+}
+
+function detailsSheet() {
+  blurText();
+  commitCurrentPage();
+  const pageTexts = pages.map(p => [p.title || '', textOf(p.html || '')].filter(Boolean).join(' '));
+  const total = countStats(pageTexts.join(' '));
+  const cur = countStats(pageTexts[pageIdx] || '');
+  const totalStrokes = pages.reduce((a, p) => a + (p.strokes ? p.strokes.length : 0), 0);
+  const totalStickers = pages.reduce((a, p) => a + (p.stickers ? p.stickers.length : 0), 0);
+  const readMin = Math.max(1, Math.ceil(total.words / 200));
+  const folder = Store.folderById(note.folderId);
+
+  UI.openSheet({
+    title: 'Note Details',
+    html: `<div class="det-grid">
+      <div class="det-stat"><b>${total.words.toLocaleString()}</b><span>Words</span></div>
+      <div class="det-stat"><b>${total.chars.toLocaleString()}</b><span>Characters</span></div>
+      <div class="det-stat"><b>${total.charsNoSpace.toLocaleString()}</b><span>No spaces</span></div>
+      <div class="det-stat"><b>${pages.length}</b><span>${pages.length === 1 ? 'Page' : 'Pages'}</span></div>
+    </div>
+    ${pages.length > 1 ? `<p class="det-sub">Current page (${pageIdx + 1}/${pages.length}): <b>${cur.words}</b> words · <b>${cur.chars}</b> characters</p>` : ''}
+    <div class="det-list">
+      <div><span>Date created</span><b>${esc(fmtDateFull(note.created))}</b></div>
+      <div><span>Last edited</span><b>${esc(fmtDateFull(note.updated))}</b></div>
+      <div><span>Reading time</span><b>${total.words ? `~${readMin} min` : '< 1 min'}</b></div>
+      <div><span>Drawings &amp; stickers</span><b>${totalStrokes} stroke${totalStrokes === 1 ? '' : 's'} · ${totalStickers} sticker${totalStickers === 1 ? '' : 's'}</b></div>
+      <div><span>Group / Notebook</span><b>${folder ? esc(folder.name) : 'Loose note'}</b></div>
+      <div><span>Linked calendar date</span><b>${note.date ? esc(fmtShort(note.date)) : 'Not linked'}</b></div>
+      <div><span>Padlock</span><b>${Lock.isItemLocked(note) ? 'Locked with PIN' : 'Unlocked'}</b></div>
+    </div>`,
+  });
 }
 
 /* ====================================================================== */
@@ -685,7 +770,7 @@ function layout() {
   offX = (vw - PAGE_W * s0) / 2;
   E.world.style.setProperty('--s0', s0);
   E.world.style.setProperty('--inv', 1 / s0);
-  E.body.style.minHeight = `${Math.max(160, (innerHeight - 230) / s0)}px`;
+  E.body.style.minHeight = `${Math.max(160, (fullViewportH - 230) / s0)}px`;
   safeTop = parseFloat(getComputedStyle(E.sizer).marginTop) || 0;
   resizeCanvas();
   measure();
@@ -704,7 +789,7 @@ function measure() {
   let m = E.page.offsetHeight + 40;
   m = Math.max(m, Ink.maxY(note.strokes) + 220);
   for (const s of note.stickers) m = Math.max(m, s.y + Math.max(s.w, s.h) / 2 + 140);
-  pageH = Math.max(m, innerHeight / s0);
+  pageH = Math.max(m, fullViewportH / s0);
   E.world.style.height = `${pageH}px`;
   E.sizer.style.height = `${pageH * s0 + 140}px`;
 }
@@ -774,11 +859,14 @@ function animateView(to, ms, done) {
   requestAnimationFrame(step);
 }
 
+// Intentionally do NOT move or clamp #actionOrb on keyboard open so the keyboard covers it cleanly!
 function onViewport() {
   const vv = visualViewport;
-  const kb = Math.max(0, innerHeight - vv.height - vv.offsetTop);
+  const kb = Math.max(0, fullViewportH - vv.height - vv.offsetTop);
   E.root.style.setProperty('--kb', `${kb}px`);
-  clampOrbToViewport();
+  const kbOpen = kb > 90;
+  E.root.classList.toggle('kb-open', kbOpen);
+  if (kbOpen && dwOpen) setDrawerOpen(false);
 }
 
 /* ====================================================================== */
@@ -792,7 +880,7 @@ function applyMode(m) {
   E.body.contentEditable = editable ? 'true' : 'false';
   E.title.contentEditable = editable ? 'true' : 'false';
   if (m !== 'arrange') select(null);
-  if (m !== 'type') setPencilCaseOpen(false);
+  if (m !== 'type') setDrawerOpen(false);
   ring = null;
   updateDrawUI();
 }
@@ -936,7 +1024,6 @@ function updUndo() {
 function updateMeta() {
   if (!note) return;
   E.edited.textContent = `Edited: ${fmtEdited(note.updated)}`;
-  // Show subtle linked-date chip only if a date is attached; link action lives in the Pencil Case / Simple Mode
   if (note.date) {
     E.datePill.hidden = false;
     E.datePill.querySelector('span').textContent = fmtShort(note.date);
@@ -944,24 +1031,27 @@ function updateMeta() {
     E.datePill.hidden = true;
   }
 
-  // Sync pin & date active state inside Pencil Case and Simple Mode pod
-  const pcPin = E.pcMount.querySelector('[data-act="pin"]');
-  if (pcPin) {
-    pcPin.classList.toggle('is-active', !!note.pinned);
-    const lbl = pcPin.querySelector('.pc-tool-lbl');
-    if (lbl) lbl.textContent = note.pinned ? 'Pinned' : 'Pin';
-  }
-  const pcDateBadge = E.pcMount.querySelector('#pcDateBadge');
-  if (pcDateBadge) {
-    pcDateBadge.hidden = !note.date;
-    pcDateBadge.textContent = note.date ? fmtShort(note.date) : '';
-  }
+  const dwPin = E.dwMount.querySelector('[data-act="pin"]');
+  if (dwPin) dwPin.classList.toggle('is-active', !!note.pinned);
+  const dwPinLbl = E.dwMount.querySelector('#dwPinLbl');
+  if (dwPinLbl) dwPinLbl.textContent = note.pinned ? 'Pinned' : 'Pin';
+
+  const dwDateLbl = E.dwMount.querySelector('#dwDateLbl');
+  if (dwDateLbl) dwDateLbl.textContent = note.date ? fmtShort(note.date) : 'Link';
+
+  const locked = Lock.isItemLocked(note);
+  const dwLock = E.dwMount.querySelector('[data-act="lock"]');
+  if (dwLock) dwLock.classList.toggle('is-active', locked);
+  const dwLockLbl = E.dwMount.querySelector('#dwLockLbl');
+  if (dwLockLbl) dwLockLbl.textContent = locked ? 'Locked' : 'Lock';
+
   if (E.simplePinBtn) E.simplePinBtn.classList.toggle('on', !!note.pinned);
   if (E.simpleDateBtn) E.simpleDateBtn.classList.toggle('on', !!note.date);
+  if (E.simpleLockBtn) E.simpleLockBtn.classList.toggle('on', locked);
 }
 
 function renderBg() {
-  const bg = note.bg || { id: 'starry' };
+  const bg = note.bg || { id: 'forest-canopy' };
   const def = paintBg(E.edBg, bg, { photoUrl: bg.blob ? Store.blobUrlSync(bg.blob) : '' });
   E.root.dataset.ui = def.ui;
   E.world.style.background = def.page || '';
@@ -1777,7 +1867,7 @@ function onKey(e) {
   if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
   if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); return; }
   if (e.key === 'Escape') {
-    if (pcOpen) setPencilCaseOpen(false);
+    if (dwOpen) setDrawerOpen(false);
     else if (panel) closePanels();
     else if (mode !== 'type') setMode('type');
   }
@@ -1785,87 +1875,113 @@ function onKey(e) {
 }
 
 /* ====================================================================== */
-/* sheets                                                                 */
+/* Two-Page Note Theme Sheet (Page 1: Standard · Page 2: PixelCore ✨+Photo)*/
 /* ====================================================================== */
 
 function setBg(bg) {
   note.bg = bg;
-  Store.setKv('lastBg', bg.id === 'photo' ? Store.getKv('lastBg', 'live-forest') : bg.id);
+  Store.setKv('lastBg', bg.id === 'photo' ? Store.getKv('lastBg', 'forest-canopy') : bg.id);
   renderBg();
   changed();
 }
 
 function bgSheet() {
   const cur = note.bg || {};
-  const skyCfg = SkyMood.getConfig();
   const curDef = bgById(cur.id);
-  const tiles = BGS.map(b => `
-    <button class="bg-tile${cur.id === b.id ? ' on' : ''}" data-bg="${b.id}">
-      <span class="bg-prev" data-prev="${b.id}">${b.sky ? '<i class="bg-sky-tag" title="Follows live weather & time">☁️</i>' : ''}</span>
-      <small>${esc(b.name)}</small>
-    </button>`).join('');
+  let page = curDef.pixel || cur.id === 'photo' ? 'pixel' : 'standard';
 
   const s = UI.openSheet({
-    title: 'Note Theme & Background',
+    title: 'Note Themes',
     cls: 'tall',
-    html: `
-      <div class="sky-note-bar">
-        <div>
-          <b>${ic('sunCloud')} SkyMood weather &amp; time</b>
-          <small>${skyCfg.enabled ? (skyCfg.place ? `Active · ${esc(skyCfg.place.name)}` : 'Active · Local sky') : 'Optional for 🌦️ themes'}</small>
-        </div>
-        <button class="btn ghost small-btn" id="bgSkyBtn">${skyCfg.enabled ? 'Configure' : 'Enable'}</button>
+    html: `<div class="seg" id="bgTabs">
+        <button data-bgtab="standard" class="${page === 'standard' ? 'on' : ''}">Standard</button>
+        <button data-bgtab="pixel" class="${page === 'pixel' ? 'on' : ''}">PixelCore ✨${Monetize.hasPaywall() ? ' 🔒' : ''}</button>
       </div>
-      ${curDef.sky && skyCfg.enabled ? `
-        <label class="sky-note-opt">
-          <input type="checkbox" id="noteLiveChk" ${cur.live !== false ? 'checked' : ''}>
-          <span>Follow live weather &amp; time on this page</span>
-        </label>` : ''}
-      <div class="bg-grid">
-        <button class="bg-tile photo${cur.id === 'photo' ? ' on' : ''}" data-bg="photo"><span class="bg-prev" data-prev="photo">${ic('image')}</span><small>${cur.id === 'photo' ? 'Change photo' : 'Your photo'}</small></button>
-        ${tiles}
-      </div>
-      ${cur.id === 'photo' ? '<div class="flabel">Dim photo</div><div id="dimSl"></div>' : ''}`,
+      <div id="bgPaneRoot"></div>`,
   });
 
-  for (const p of $$('[data-prev]', s.body)) {
-    const tag = p.querySelector('.bg-sky-tag');
-    if (p.dataset.prev === 'photo') {
-      if (cur.id === 'photo' && cur.blob) paintBg(p, cur, { still: true, photoUrl: Store.blobUrlSync(cur.blob) });
-      continue;
-    }
-    paintBg(p, { id: p.dataset.prev, live: true }, { still: true, withPage: true });
-    if (tag) p.appendChild(tag);
-  }
+  const root = s.body.querySelector('#bgPaneRoot');
 
-  const skyBtn = s.body.querySelector('#bgSkyBtn');
-  if (skyBtn) {
-    skyBtn.addEventListener('click', () => {
-      s.close().then(() => api.openThemeSheet && api.openThemeSheet());
-    });
-  }
-  const liveChk = s.body.querySelector('#noteLiveChk');
-  if (liveChk) {
-    liveChk.addEventListener('change', () => {
-      setBg({ ...note.bg, live: liveChk.checked });
-    });
-  }
+  const render = () => {
+    const activeBg = note.bg || {};
+    const locked = Monetize.hasPaywall();
+    for (const b of $$('[data-bgtab]', s.body)) b.classList.toggle('on', b.dataset.bgtab === page);
+
+    if (page === 'standard') {
+      const tiles = BGS.map(b => `
+        <button class="bg-tile${activeBg.id === b.id ? ' on' : ''}" data-bg="${b.id}">
+          <span class="bg-prev" data-prev="${b.id}"></span>
+          <small>${esc(b.name)}</small>
+        </button>`).join('');
+      root.innerHTML = `<div class="bg-grid" style="margin-top:12px">${tiles}</div>`;
+      for (const p of $$('[data-prev]', root)) {
+        paintBg(p, { id: p.dataset.prev }, { still: true, withPage: true });
+      }
+    } else {
+      // Page 2: PixelCore lit animated themes + Custom Image Import (both behind Pro paywall in Store build)
+      const tiles = PIXEL_BGS.map(b => {
+        const thumb = renderPixelThumb(b.id);
+        return `<button class="bg-tile${activeBg.id === b.id ? ' on' : ''}${locked ? ' is-locked' : ''}" data-bg="${b.id}" data-pro="1">
+          <span class="bg-prev bg-prev-px">
+            ${thumb ? `<img class="px-img" src="${thumb}" alt="">` : ''}
+            ${locked ? `<i class="pro-lock-chip">${ic('lock')}</i>` : '<i class="px-badge">LIVE</i>'}
+          </span>
+          <small>${esc(b.name)}</small>
+        </button>`;
+      }).join('');
+
+      root.innerHTML = `
+        <p class="sheet-hint">Detailed PixelCore 2D-lit pixel worlds with rustling leaves, flower fields &amp; subtle animation — plus custom image import.</p>
+        ${locked ? `<button class="pro-banner" id="bgProBanner"><span>✨ <b>Unlock PixelCore &amp; Custom Photos</b><small>One-time Google Play Pro unlock · No account needed</small></span>${ic('lock')}</button>` : ''}
+        <div class="bg-grid" style="margin-top:10px">
+          <button class="bg-tile photo${activeBg.id === 'photo' ? ' on' : ''}${locked ? ' is-locked' : ''}" data-bg="photo" data-pro="1">
+            <span class="bg-prev" data-prev="photo">${ic('image')}${locked ? `<i class="pro-lock-chip">${ic('lock')}</i>` : ''}</span>
+            <small>${activeBg.id === 'photo' ? 'Change photo' : 'Import image'}</small>
+          </button>
+          ${tiles}
+        </div>
+        ${activeBg.id === 'photo' ? '<div class="flabel">Dim photo</div><div id="dimSl"></div>' : ''}`;
+
+      const photoPrev = root.querySelector('[data-prev="photo"]');
+      if (photoPrev && activeBg.id === 'photo' && activeBg.blob) {
+        paintBg(photoPrev, activeBg, { still: true, photoUrl: Store.blobUrlSync(activeBg.blob) });
+      }
+      const dim = root.querySelector('#dimSl');
+      if (dim) {
+        UI.slider(dim, {
+          min: 0, max: 0.8, value: activeBg.dim ?? 0.3,
+          onInput: v => { note.bg = { ...note.bg, dim: v }; renderBg(); },
+          onChange: () => changed(),
+        });
+      }
+    }
+  };
 
   s.body.addEventListener('click', e => {
+    const tab = e.target.closest('[data-bgtab]');
+    if (tab) { page = tab.dataset.bgtab; render(); return; }
+    if (e.target.closest('#bgProBanner')) {
+      Monetize.openPaywallSheet('PixelCore Themes & Custom Image Import', () => render());
+      return;
+    }
     const b = e.target.closest('[data-bg]');
     if (!b) return;
-    if (b.dataset.bg === 'photo') { E.bgIn.click(); return; }
-    setBg({ id: b.dataset.bg, live: true });
-    for (const t of $$('.bg-tile', s.body)) t.classList.toggle('on', t === b);
+    const id = b.dataset.bg;
+    if (b.dataset.pro === '1' && Monetize.hasPaywall()) {
+      const label = id === 'photo' ? 'Custom Image Backgrounds' : 'PixelCore Animated Themes';
+      Monetize.openPaywallSheet(label, () => {
+        render();
+        if (id === 'photo') E.bgIn.click();
+        else setBg({ id });
+      });
+      return;
+    }
+    if (id === 'photo') { E.bgIn.click(); return; }
+    setBg({ id });
+    for (const t of $$('.bg-tile', root)) t.classList.toggle('on', t === b);
   });
-  const dim = s.body.querySelector('#dimSl');
-  if (dim) {
-    UI.slider(dim, {
-      min: 0, max: 0.8, value: cur.dim ?? 0.3,
-      onInput: v => { note.bg = { ...note.bg, dim: v }; renderBg(); },
-      onChange: () => changed(),
-    });
-  }
+
+  render();
 }
 
 function stickerSheet() {
@@ -1931,12 +2047,15 @@ function dateSheet() {
 
 function moreSheet() {
   blurText();
-  const caseCfg = PC.getCaseConfig();
+  const dwCfg = Drawer.getDrawerConfig();
   const folder = Store.folderById(note.folderId);
+  const locked = Lock.isItemLocked(note);
   const s = UI.openSheet({
     title: '',
     html: `<div class="menu">
-      <button data-m="case">${ic('bag')}<span>Customize pencil case &amp; simple mode (${caseCfg.simpleMode ? 'Simple' : 'Pencil case'})</span></button>
+      <button data-m="details">${ic('file')}<span>Note details (word count &amp; dates)</span></button>
+      <button data-m="drawer">${ic('sliders')}<span>Desk drawer &amp; simple mode (${dwCfg.simpleMode ? 'Simple' : 'Drawer'})</span></button>
+      <button data-m="lock">${ic(locked ? 'unlock' : 'lock')}<span>${locked ? 'Remove padlock' : 'Lock note with numeric PIN'}</span></button>
       <button data-m="addPage">${ic('pagePlus')}<span>Add extra page (${pages.length} page${pages.length > 1 ? 's' : ''})</span></button>
       <button data-m="folder">${ic('folder')}<span>${folder ? `Group: ${esc(folder.name)}` : 'Move to group / notebook'}</span></button>
       <button data-m="pin">${ic('pin')}<span>${note.pinned ? 'Unpin note' : 'Pin note to top'}</span></button>
@@ -1951,7 +2070,9 @@ function moreSheet() {
     if (!b) return;
     const m = b.dataset.m;
     await s.close();
-    if (m === 'case') PC.openCaseCustomizeSheet(() => mountPencilCase());
+    if (m === 'details') detailsSheet();
+    if (m === 'drawer') Drawer.openDrawerCustomizeSheet(() => mountDrawer());
+    if (m === 'lock') toggleNoteLock();
     if (m === 'addPage') addExtraPage();
     if (m === 'folder') api.moveToFolder && api.moveToFolder(note);
     if (m === 'pin') runToolAction('pin');
@@ -1959,7 +2080,7 @@ function moreSheet() {
     if (m === 'dup') {
       commitTextNow();
       const base = buildSavedNote();
-      const copy = { ...base, id: uid(), title: base.title ? `${base.title} (copy)` : '', created: Date.now(), updated: Date.now(), pinned: false };
+      const copy = { ...base, id: uid(), title: base.title ? `${base.title} (copy)` : '', created: Date.now(), updated: Date.now(), pinned: false, lockHash: null };
       if (copy.pages) copy.pages = copy.pages.map((p, i) => ({ ...p, id: uid(), title: i === 0 ? copy.title : p.title }));
       await Store.saveNote(copy);
       api.openNote(copy.id);

@@ -37,6 +37,19 @@ android {
             }
         }
     }
+    flavorDimensions "edition"
+    productFlavors {
+        personal {
+            dimension "edition"
+            applicationId "com.cozynotes.app"
+            versionNameSuffix "-personal"
+        }
+        store {
+            dimension "edition"
+            applicationId "com.cozynotes.store"
+            versionNameSuffix "-store"
+        }
+    }
     buildTypes {
         release {
             minifyEnabled false

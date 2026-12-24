@@ -226,15 +226,15 @@ async function seed() {
   for (let i = 0; i <= 30; i++) wave.push(196 + i * 3.6, +(250 + Math.sin(i / 1.8) * 2.5).toFixed(2), 0.5);
 
   const n = newNote({
-    calendarId: cals[1].id, date: today(), bg: { id: 'live-forest' },
+    calendarId: cals[1].id, date: today(), bg: { id: 'forest-canopy' },
     title: 'Welcome to Cozy Notes',
     html: `<div>A little notebook for <span style="font-family:'Caveat', cursive; font-size:30px; color:#2b4a2f">cozy days &amp; nights</span> ✨</div>
 <div><br></div>
-<div>• Pull up the <b>pencil case</b> at the bottom to find your crayon, fonts, colours, themes, pin &amp; extra page tools.</div>
-<div>• Drag the <b>Undo / Redo / Save circle</b> anywhere on the screen.</div>
+<div>• Pull up the <b>desk drawer</b> at the bottom and tap any stationery item inside to draw, style text, pick themes, pin, link dates, or view details.</div>
+<div>• Drag the <b>Undo / Redo / Save oval</b> anywhere on the screen.</div>
 <div>• Tap <b>+ Page</b> to add extra pages inside any note.</div>
-<div>• Group notes into customizable <b>Notebooks, Folders, Binders &amp; Pouches</b>.</div>
-<div>• Turn on <b>SkyMood</b> in Themes to follow live weather &amp; time for any city.</div>`,
+<div>• Group notes into customizable <b>Notebooks &amp; Folders</b> with custom emblems and optional <b>numeric padlocks</b>.</div>
+<div>• Try Page 2 in Themes for <b>PixelCore</b> lit animated worlds.</div>`,
     strokes: [
       { id: uid(), t: 'pen', c: '#d96b8a', w: 4, pz: false, p: heart },
       { id: uid(), t: 'marker', c: '#d49a1a', w: 3, pz: false, p: wave },

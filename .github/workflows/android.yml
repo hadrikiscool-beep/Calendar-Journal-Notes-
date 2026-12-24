@@ -1,6 +1,8 @@
-# Builds the Android app (APK) from the web app with Capacitor.
-# On every push to main it publishes a signed APK on the repository's Releases page.
-name: Android APK
+# Builds TWO separate Android APKs from the web app with Capacitor:
+#   1. Personal Edition (com.cozynotes.app): NO ads, NO paywall, all PixelCore themes unlocked.
+#   2. Play Store Edition (com.cozynotes.store): Menu-only banner ads & Google Play Billing Pro paywall.
+# On every push to main it publishes TWO separate signed APK releases on the repository's Releases page.
+name: Android APKs (Personal & Store)
 
 on:
   push:
@@ -31,11 +33,8 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      - name: Copy the web app into the Android project
-        run: |
-          npm ci
-          npm run build
-          npx cap sync android
+      - name: Install dependencies
+        run: npm ci
 
       # The signing key lives in the repo, encrypted with the KEYSTORE_PASSWORD secret that
       # you choose. The first build on main creates it; later builds reuse it, so every new
@@ -47,7 +46,7 @@ jobs:
         run: |
           if [ -z "$KEYSTORE_PASSWORD" ]; then
             echo "signed=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::No KEYSTORE_PASSWORD secret yet, so this APK is unsigned and can't be installed. See README → Android app."
+            echo "::warning::No KEYSTORE_PASSWORD secret yet, so these APKs are unsigned and can't be installed. See README → Android app."
             exit 0
           fi
           if [ ${#KEYSTORE_PASSWORD} -lt 8 ]; then
@@ -78,8 +77,7 @@ jobs:
           fi
           echo "signed=true" >> "$GITHUB_OUTPUT"
 
-      - name: Build the APK
-        working-directory: android
+      - name: Build Personal APK (no ads, no paywall)
         env:
           VERSION_CODE: ${{ github.run_number }}
           ANDROID_KEYSTORE_FILE: ${{ steps.key.outputs.signed == 'true' && format('{0}/release.p12', runner.temp) || '' }}
@@ -87,23 +85,59 @@ jobs:
           ANDROID_KEY_ALIAS: cozynotes
           ANDROID_KEY_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
         run: |
-          chmod +x gradlew
-          ./gradlew assembleRelease --no-daemon --stacktrace
-          mkdir -p ../dist
-          for f in app/build/outputs/apk/release/*.apk; do cp "$f" "../dist/CozyNotes-1.0.${VERSION_CODE}.apk"; done
-          ls -la ../dist
+          npm run build:personal
+          npx cap sync android
+          chmod +x android/gradlew
+          (cd android && ./gradlew assemblePersonalRelease --no-daemon --stacktrace)
+          mkdir -p dist/personal
+          for f in android/app/build/outputs/apk/personal/release/*.apk; do
+            cp "$f" "dist/personal/CozyNotes-Personal-1.0.${VERSION_CODE}.apk"
+          done
+          ls -la dist/personal
+
+      - name: Build Play Store APK (menu ads & Pro paywall)
+        env:
+          VERSION_CODE: ${{ github.run_number }}
+          ANDROID_KEYSTORE_FILE: ${{ steps.key.outputs.signed == 'true' && format('{0}/release.p12', runner.temp) || '' }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: cozynotes
+          ANDROID_KEY_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          npm run build:store
+          npx cap sync android
+          (cd android && ./gradlew assembleStoreRelease --no-daemon --stacktrace)
+          mkdir -p dist/store
+          for f in android/app/build/outputs/apk/store/release/*.apk; do
+            cp "$f" "dist/store/CozyNotes-Store-1.0.${VERSION_CODE}.apk"
+          done
+          ls -la dist/store
 
       - uses: actions/upload-artifact@v4
         with:
-          name: CozyNotes-1.0.${{ github.run_number }}
-          path: dist/*.apk
+          name: CozyNotes-Personal-1.0.${{ github.run_number }}
+          path: dist/personal/*.apk
 
-      - name: Publish on the Releases page
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CozyNotes-Store-1.0.${{ github.run_number }}
+          path: dist/store/*.apk
+
+      - name: Publish Personal APK Release
         if: github.ref == 'refs/heads/main' && steps.key.outputs.signed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "v1.0.${{ github.run_number }}" dist/*.apk \
-            --title "Cozy Notes 1.0.${{ github.run_number }}" \
-            --notes "Download the .apk below on your Android phone and open it to install or update Cozy Notes." \
+          gh release create "v1.0.${{ github.run_number }}-personal" dist/personal/*.apk \
+            --title "Cozy Notes Personal 1.0.${{ github.run_number }}" \
+            --notes "Personal edition (\`com.cozynotes.app\`): completely ad-free with all PixelCore animated themes and custom photo backgrounds unlocked. Installs cleanly over your existing Cozy Notes app." \
             --latest
+
+      - name: Publish Play Store Edition APK Release
+        if: github.ref == 'refs/heads/main' && steps.key.outputs.signed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v1.0.${{ github.run_number }}-store" dist/store/*.apk \
+            --title "Cozy Notes Play Store Edition 1.0.${{ github.run_number }}" \
+            --notes "Play Store edition (\`com.cozynotes.store\`): includes menu-only small banner ads (never shown inside notes) and Google Play Billing one-time Pro unlock for PixelCore themes & custom image backgrounds. Installs side-by-side with your Personal edition." \
+            --latest=false

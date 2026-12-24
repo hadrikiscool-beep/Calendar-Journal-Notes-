@@ -4,8 +4,12 @@
   "private": true,
   "description": "Cozy Notes: notes, drawing, stickers and calendars. Web app + Android app (Capacitor).",
   "scripts": {
-    "build": "node scripts/build-web.mjs",
-    "sync": "npm run build && cap sync android"
+    "build": "node scripts/build-web.mjs --flavor=personal",
+    "build:personal": "node scripts/build-web.mjs --flavor=personal",
+    "build:store": "node scripts/build-web.mjs --flavor=store",
+    "sync": "npm run build:personal && cap sync android",
+    "sync:personal": "npm run build:personal && cap sync android",
+    "sync:store": "npm run build:store && cap sync android"
   },
   "dependencies": {
     "@capacitor/android": "^9.2.0",

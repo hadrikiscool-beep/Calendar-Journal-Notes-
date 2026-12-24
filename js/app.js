@@ -1,4 +1,5 @@
-// App shell: routing, notes home with customizable folders/notebooks, calendar with 3D page flip, themes & SkyMood.
+// App shell: routing, notes home with customizable folders/notebooks + custom emblems + padlocks,
+// smooth 60fps 3D calendar page flip, menu themes (Standard + PixelCore), and menu-only banner ads.
 import { $, $$, esc, ic, textOf, sanitize, today, fmtShort, fmtLong, MON, uid } from './util.js';
 import * as Store from './store.js';
 import * as UI from './ui.js';
@@ -9,15 +10,17 @@ import { monthGridHtml, dowHtml } from './calgrid.js';
 import { FONTS } from './fonts.js';
 import * as Sync from './sync.js';
 import * as Themes from './themes.js';
-import * as SkyMood from './skymood.js';
+import * as Emblems from './emblems.js';
+import * as Lock from './lock.js';
+import * as Monetize from './monetize.js';
 import { isNative } from './native.js';
 
 const S = Store.S;
 const PV_CROP = 46;
 let query = '';
-let activeFolderId = null;     // null = root Notes home, or folder id
-let nbViewMode = 'pages';      // inside a notebook folder: 'pages' | 'grid'
-let nbPageIdx = 0;             // current page index inside notebook reader
+let activeFolderId = null;
+let nbViewMode = 'pages';
+let nbPageIdx = 0;
 let selectMode = false;
 let selectedNotes = new Set();
 
@@ -31,18 +34,17 @@ let pendingNew = null;
 /* ====================================================================== */
 
 export const FOLDER_STYLES = [
-  { id: 'notebook', name: 'Notebook', desc: 'Stitched cover — notes act as flip-through pages', icon: '📖' },
-  { id: 'folder', name: 'Stationery Folder', desc: 'Tabbed paper folder with peeking notes', icon: '🗂️' },
-  { id: 'binder', name: 'Ring Binder', desc: 'Hardcover 3-ring scrapbook with divider tabs', icon: '📒' },
-  { id: 'envelope', name: 'Letter Pouch', desc: 'Kraft envelope with wax seal', icon: '✉️' },
-  { id: 'box', name: 'Keepsake Box', desc: 'Warm wooden desk tray with nameplate', icon: '📦' },
+  { id: 'notebook', name: 'Notebook', desc: 'Stitched cover — notes act as flip-through pages', emblem: 'book' },
+  { id: 'folder', name: 'Stationery Folder', desc: 'Tabbed paper folder with peeking notes', emblem: 'leaf' },
+  { id: 'binder', name: 'Ring Binder', desc: 'Hardcover 3-ring scrapbook with divider tabs', emblem: 'quill' },
+  { id: 'envelope', name: 'Letter Pouch', desc: 'Kraft envelope with wax seal', emblem: 'heart' },
+  { id: 'box', name: 'Keepsake Box', desc: 'Warm wooden desk tray with nameplate', emblem: 'lantern' },
 ];
 
 const FOLDER_COLORS = [
   '#2d5a3b', '#8d5b3e', '#3b577c', '#7c445c', '#5b4c7a',
   '#b57c3a', '#466a65', '#6e4d3a', '#3f4652', '#a85a4a',
 ];
-const FOLDER_EMOJI = '🌿 📔 ✨ 🍄 🪶 🍵 🌸 🌙 🎨 📚 💌 🧸 🪴 📷 🎵 🏔️ 🌊 🕯️ ⭐ 🦋'.split(' ');
 
 /* ====================================================================== */
 /* boot                                                                   */
@@ -56,17 +58,12 @@ async function main() {
   calY = t.getFullYear(); calM = t.getMonth(); calDay = today();
 
   Themes.applyMenuTheme();
-  SkyMood.startAutoUpdates();
-  SkyMood.subscribe(() => {
-    Themes.applyMenuTheme();
-    if (Editor.isOpen()) Editor.refreshTheme();
-  });
+  Monetize.initAds();
 
   Editor.initEditor({
     onBack: () => { if (openedFromApp) history.back(); else location.replace(activeFolderId ? `#folder-${activeFolderId}` : '#notes'); },
     newCalendar: cb => calendarForm(null, cb),
     openNote: id => { location.replace(`#note-${id}`); },
-    openThemeSheet: () => Themes.openThemeSheet(() => { if (Editor.isOpen()) Editor.refreshTheme(); }),
     moveToFolder: note => moveNoteSheet(note.id),
     deleteNote: async id => {
       await Editor.closeEditor({ discard: true });
@@ -78,6 +75,7 @@ async function main() {
   bindHome();
   bindCalendar();
   window.addEventListener('hashchange', route);
+  window.addEventListener('cozy-relock', refresh);
   new ResizeObserver(() => sizePreviews()).observe($('#home'));
   await route();
   document.body.classList.add('ready');
@@ -109,9 +107,16 @@ async function doRoute() {
     if (Editor.isOpen()) await Editor.closeEditor();
     const n = Store.noteById(id);
     if (!n) { location.replace('#notes'); return; }
+    // Protect direct hash navigation to a locked note
+    if (Lock.isEffectivelyLocked(n)) {
+      const res = await Lock.promptUnlockItem(n, 'note');
+      if (!res || !res.unlocked) { location.replace(activeFolderId ? `#folder-${activeFolderId}` : '#notes'); return; }
+      if ('resetHash' in res) await Store.saveNote({ ...n, lockHash: res.resetHash });
+    }
     const isNew = pendingNew === id;
     pendingNew = null;
-    await Editor.openEditor(n, { isNew });
+    Monetize.setMenuAdVisible(false); // NEVER show ads inside Notes
+    await Editor.openEditor(Store.noteById(id), { isNew });
     return;
   }
   if (Editor.isOpen()) {
@@ -119,10 +124,17 @@ async function doRoute() {
     Themes.applyMenuTheme();
   }
   openedFromApp = false;
+  Monetize.setMenuAdVisible(true); // Menu-only non-intrusive banner (Store flavor only)
+
   if (h.startsWith('folder-')) {
     const fid = h.slice(7);
     const f = Store.folderById(fid);
     if (!f) { location.replace('#notes'); return; }
+    if (Lock.isEffectivelyLocked(f)) {
+      const res = await Lock.promptUnlockItem(f, 'group');
+      if (!res || !res.unlocked) { location.replace('#notes'); return; }
+      if ('resetHash' in res) await Store.saveFolder({ ...f, lockHash: res.resetHash });
+    }
     if (activeFolderId !== fid) {
       activeFolderId = fid;
       nbPageIdx = 0;
@@ -140,12 +152,26 @@ async function doRoute() {
   if (tab === 'notes') renderNotes(); else renderCalendar();
 }
 
-function openNote(id) {
+async function openNote(id) {
+  const n = Store.noteById(id);
+  if (!n) return;
+  if (Lock.isEffectivelyLocked(n)) {
+    const res = await Lock.promptUnlockItem(n, 'note');
+    if (!res || !res.unlocked) return;
+    if ('resetHash' in res) await Store.saveNote({ ...n, lockHash: res.resetHash });
+  }
   openedFromApp = true;
   location.hash = `#note-${id}`;
 }
 
-function openFolder(id) {
+async function openFolder(id) {
+  const f = Store.folderById(id);
+  if (!f) return;
+  if (Lock.isEffectivelyLocked(f)) {
+    const res = await Lock.promptUnlockItem(f, 'group');
+    if (!res || !res.unlocked) return;
+    if ('resetHash' in res) await Store.saveFolder({ ...f, lockHash: res.resetHash });
+  }
   exitSelectMode();
   location.hash = `#folder-${id}`;
 }
@@ -155,30 +181,35 @@ async function createNote(fields = {}) {
   const n = Store.newNote(f);
   await Store.saveNote(n);
   pendingNew = n.id;
-  openNote(n.id);
+  openedFromApp = true;
+  location.hash = `#note-${n.id}`;
 }
 
 /* ====================================================================== */
-/* previews                                                               */
+/* previews (locked notes blur content & display brass padlock!)          */
 /* ====================================================================== */
 
 function previewHtml(n) {
+  const locked = Lock.isEffectivelyLocked(n);
   const pages = Store.notePages(n);
   const p0 = pages[0] || n;
   const st = p0.style || {};
   const size = st.fontSize || 18;
   const vars = `--nf:${st.fontFamily || FONTS[0].css};--ns:${size}px;--ts:${Math.max(24, Math.round(size * 1.55))}px;${st.color ? `--nc:${st.color};` : ''}`;
-  return `<div class="pv" data-pv="${n.id}">
+  return `<div class="pv${locked ? ' pv-locked' : ''}" data-pv="${n.id}">
     <div class="pv-bg"></div>
-    <div class="pv-world"><div class="npage" style="${esc(vars)}">
-      <div class="meta"></div>
-      <div class="title-row"><div class="title">${esc(p0.title || '')}</div></div>
-      <div class="rule"></div>
-      <div class="body">${sanitize(p0.html || '')}</div>
-    </div><div class="pv-stk">${Editor.stickersHtml(p0.stickers || [])}</div></div>
-    <canvas class="pv-ink"></canvas>
+    ${locked
+      ? `<div class="pv-lock-veil">${Lock.padlockSvg(false, 'pv-padlock')}<span>Locked note</span></div>`
+      : `<div class="pv-world"><div class="npage" style="${esc(vars)}">
+          <div class="meta"></div>
+          <div class="title-row"><div class="title">${esc(p0.title || '')}</div></div>
+          <div class="rule"></div>
+          <div class="body">${sanitize(p0.html || '')}</div>
+        </div><div class="pv-stk">${Editor.stickersHtml(p0.stickers || [])}</div></div>
+        <canvas class="pv-ink"></canvas>`}
     ${n.pinned ? `<span class="pv-pin">${ic('pin')}</span>` : ''}
-    ${pages.length > 1 ? `<span class="pv-pages">${ic('pages')}${pages.length}</span>` : ''}
+    ${Lock.isItemLocked(n) && !locked ? `<span class="pv-lock-badge" title="Unlocked for session">${ic('unlock')}</span>` : ''}
+    ${pages.length > 1 && !locked ? `<span class="pv-pages">${ic('pages')}${pages.length}</span>` : ''}
   </div>`;
 }
 
@@ -188,11 +219,12 @@ async function hydratePreviews(root) {
     if (!n) continue;
     await Store.preloadBlobs(n);
     const p0 = Store.notePages(n)[0] || n;
-    const bg = p0.bg || { id: 'starry' };
+    const bg = p0.bg || { id: 'forest-canopy' };
     const def = paintBg(el.querySelector('.pv-bg'), bg, { still: true, photoUrl: bg.blob ? Store.blobUrlSync(bg.blob) : '' });
     const pg = el.querySelector('.npage');
-    pg.style.setProperty('--ink', def.ink);
-    if (def.page) el.querySelector('.pv-world').style.background = def.page;
+    if (pg) pg.style.setProperty('--ink', def.ink);
+    const world = el.querySelector('.pv-world');
+    if (world && def.page) world.style.background = def.page;
     for (const img of $$('.stk img', el)) {
       const s = (p0.stickers || []).find(x => x.id === img.closest('.stk').dataset.id);
       if (s && s.kind === 'img') img.src = Store.blobUrlSync(s.v);
@@ -203,11 +235,13 @@ async function hydratePreviews(root) {
 
 function sizePreviews(root = document) {
   for (const el of $$('[data-pv]', root)) {
+    const world = el.querySelector('.pv-world');
+    const c = el.querySelector('.pv-ink');
+    if (!world || !c) continue;
     const w = el.clientWidth, h = el.clientHeight;
     if (!w) continue;
     const k = w / 400;
-    el.querySelector('.pv-world').style.transform = `translate(0, ${-PV_CROP * k}px) scale(${k})`;
-    const c = el.querySelector('.pv-ink');
+    world.style.transform = `translate(0, ${-PV_CROP * k}px) scale(${k})`;
     const d = Math.min(devicePixelRatio || 1, 2);
     c.width = Math.round(w * d); c.height = Math.round(h * d);
     const n = Store.noteById(el.dataset.pv);
@@ -220,19 +254,15 @@ function sizePreviews(root = document) {
 /* notes home & folders / notebooks                                       */
 /* ====================================================================== */
 
-function refreshAfterSync() {
+function refreshAfterData() {
   if (calSel !== 'all' && !S.calendars.some(c => c.id === calSel)) calSel = 'all';
   if (activeFolderId && !Store.folderById(activeFolderId)) activeFolderId = null;
+  Themes.applyMenuTheme();
   if (document.body.dataset.tab === 'calendar') renderCalendar(); else renderNotes();
-  updateSyncDot();
-}
-
-function updateSyncDot() {
-  const dot = $('#syncBtn .sync-dot');
-  if (dot) dot.hidden = !Sync.pendingChanges();
 }
 
 function noteSearchText(n) {
+  if (Lock.isEffectivelyLocked(n)) return (n.title || '').toLowerCase();
   const pages = Store.notePages(n);
   return pages.map(p => `${p.title || ''} ${textOf(p.html || '')}`).join(' ').toLowerCase();
 }
@@ -240,19 +270,24 @@ function noteSearchText(n) {
 function folderCardHtml(f) {
   const items = S.notes.filter(n => n.folderId === f.id);
   const style = f.style || 'notebook';
-  const countLbl = style === 'notebook'
-    ? (items.length === 1 ? '1 page' : `${items.length} pages`)
-    : (items.length === 1 ? '1 note' : `${items.length} notes`);
-  const peeks = items.slice(0, 2).map(n => `<i class="fk-peek"></i>`).join('');
-  return `<button class="folder-card fs-${esc(style)}" data-fid="${f.id}" style="--fc:${esc(f.color || '#2d5a3b')}">
+  const locked = Lock.isEffectivelyLocked(f);
+  const countLbl = locked
+    ? 'Locked'
+    : style === 'notebook'
+      ? (items.length === 1 ? '1 page' : `${items.length} pages`)
+      : (items.length === 1 ? '1 note' : `${items.length} notes`);
+  const peeks = items.slice(0, 2).map(() => '<i class="fk-peek"></i>').join('');
+  const emblemId = f.emblem || f.emoji || 'leaf';
+  return `<button class="folder-card fs-${esc(style)}${locked ? ' is-locked-card' : ''}" data-fid="${f.id}" style="--fc:${esc(f.color || '#2d5a3b')}">
     <div class="fk-art">
       ${style === 'notebook' ? '<span class="fk-spine"></span><span class="fk-band"></span><span class="fk-edges"></span>' : ''}
       ${style === 'folder' ? `<span class="fk-tab"></span><span class="fk-peeks">${peeks}</span>` : ''}
       ${style === 'binder' ? '<span class="fk-rings"><i></i><i></i><i></i></span><span class="fk-dividers"><i></i><i></i><i></i></span>' : ''}
       ${style === 'envelope' ? '<span class="fk-flap"></span><span class="fk-seal"></span>' : ''}
       ${style === 'box' ? '<span class="fk-lid"></span><span class="fk-plate"></span>' : ''}
+      ${Lock.isItemLocked(f) ? `<span class="fk-lock-tag" title="${locked ? 'Locked' : 'Unlocked for session'}">${ic(locked ? 'lock' : 'unlock')}</span>` : ''}
       <div class="fk-cover">
-        <span class="fk-emo">${esc(f.emoji || '📔')}</span>
+        <span class="fk-emblem">${Emblems.renderEmblem(emblemId)}</span>
         <b class="fk-name">${esc(f.name)}</b>
         <small class="fk-cnt">${esc(countLbl)}</small>
       </div>
@@ -261,13 +296,17 @@ function folderCardHtml(f) {
 }
 
 function noteCardHtml(n) {
+  const locked = Lock.isEffectivelyLocked(n);
   const pages = Store.notePages(n);
-  const snippet = textOf(n.html).slice(0, 80);
+  const snippet = locked ? 'Tap to unlock' : textOf(n.html).slice(0, 80);
   const sel = selectedNotes.has(n.id);
   const metaParts = [];
-  if (n.date) metaParts.push(fmtShort(n.date));
-  if (pages.length > 1) metaParts.push(`${pages.length} pages`);
-  if (!metaParts.length) metaParts.push('Note');
+  if (locked) metaParts.push('Padlock protected');
+  else {
+    if (n.date) metaParts.push(fmtShort(n.date));
+    if (pages.length > 1) metaParts.push(`${pages.length} pages`);
+    if (!metaParts.length) metaParts.push('Note');
+  }
   return `<button class="card${sel ? ' picking-on' : ''}" data-id="${n.id}">
     ${selectMode ? `<span class="pick-chk">${sel ? ic('check') : ''}</span>` : ''}
     ${previewHtml(n)}
@@ -277,11 +316,12 @@ function noteCardHtml(n) {
 
 function renderNotebookSpread(folder, notes) {
   const viewer = $('#notebookViewer');
+  const emblemId = folder.emblem || folder.emoji || 'book';
   if (!notes.length) {
     viewer.innerHTML = `<div class="nb-spread nb-empty-book" style="--fc:${esc(folder.color || '#2d5a3b')}">
       <div class="nb-spine"></div>
       <div class="nb-sheet">
-        <span class="nb-emo">${esc(folder.emoji || '📔')}</span>
+        <span class="nb-emo">${Emblems.renderEmblem(emblemId, 'nb-emblem-svg')}</span>
         <h3>${esc(folder.name)}</h3>
         <p>This notebook has no pages yet. Write a new page or add existing notes.</p>
         <div class="nb-empty-acts">
@@ -307,8 +347,8 @@ function renderNotebookSpread(folder, notes) {
           </div>
           <div class="nb-sheet-pv">${previewHtml(cur)}</div>
           <div class="nb-sheet-foot">
-            <b>${esc(cur.title || textOf(cur.html).slice(0, 48) || 'Untitled page')}</b>
-            <span class="nb-open-hint">Open &amp; edit →</span>
+            <b>${esc(cur.title || (Lock.isEffectivelyLocked(cur) ? 'Locked page' : textOf(cur.html).slice(0, 48)) || 'Untitled page')}</b>
+            <span class="nb-open-hint">${Lock.isEffectivelyLocked(cur) ? 'Unlock →' : 'Open & edit →'}</span>
           </div>
         </div>
         <div class="nb-stack-edge"></div>
@@ -322,18 +362,18 @@ function renderNotebookSpread(folder, notes) {
   hydratePreviews(viewer);
 }
 
-function flipNotebookPage(dir) {
+function flipNotebookPage(delta) {
   const folder = Store.folderById(activeFolderId);
   if (!folder) return;
   const notes = folderNotes(folder.id);
-  const next = nbPageIdx + dir;
+  const next = nbPageIdx + delta;
   if (next < 0 || next >= notes.length) return;
   const stage = $('#nbStage');
   if (stage && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
     const spread = stage.querySelector('.nb-spread');
     if (spread) {
       const leaf = spread.cloneNode(true);
-      leaf.classList.add('nb-flip-leaf', dir > 0 ? 'flip-next' : 'flip-prev');
+      leaf.classList.add('nb-flip-leaf', delta > 0 ? 'flip-next' : 'flip-prev');
       stage.appendChild(leaf);
       setTimeout(() => leaf.remove(), 380);
     }
@@ -351,7 +391,6 @@ function folderNotes(fid) {
 }
 
 function renderNotes() {
-  updateSyncDot();
   const q = query.trim().toLowerCase();
   const folder = activeFolderId ? Store.folderById(activeFolderId) : null;
   const backBtn = $('#folderBackBtn');
@@ -369,25 +408,25 @@ function renderNotes() {
   titleEl.textContent = folder ? folder.name : 'Notes';
 
   if (folder) {
-    // Inside a Group / Folder / Notebook
     shelf.hidden = true;
     secHead.hidden = true;
     const styleDef = FOLDER_STYLES.find(s => s.id === (folder.style || 'notebook')) || FOLDER_STYLES[0];
     const list = folderNotes(folder.id);
     const isNb = (folder.style || 'notebook') === 'notebook';
+    const emblemId = folder.emblem || folder.emoji || 'book';
 
     banner.hidden = false;
     banner.style.setProperty('--fc', folder.color || '#2d5a3b');
     banner.innerHTML = `
       <div class="fb-left">
-        <span class="fb-emo">${esc(folder.emoji || '📔')}</span>
+        <span class="fb-emblem">${Emblems.renderEmblem(emblemId)}</span>
         <div>
           <b>${esc(styleDef.name)}</b>
-          <small>${list.length} ${isNb ? (list.length === 1 ? 'page' : 'pages') : (list.length === 1 ? 'note' : 'notes')}</small>
+          <small>${list.length} ${isNb ? (list.length === 1 ? 'page' : 'pages') : (list.length === 1 ? 'note' : 'notes')}${Lock.isItemLocked(folder) ? ' · Locked' : ''}</small>
         </div>
       </div>
       <div class="fb-acts">
-        ${isNb ? `<button class="fb-pill" data-fb="toggle-view" title="Switch page / grid view">${ic(nbViewMode === 'pages' ? 'grid' : 'book')}<span>${nbViewMode === 'pages' ? 'Grid' : 'Pages'}</span></button>` : ''}
+        ${isNb ? `<button class="fb-pill" data-fb="toggle-view">${ic(nbViewMode === 'pages' ? 'grid' : 'book')}<span>${nbViewMode === 'pages' ? 'Grid' : 'Pages'}</span></button>` : ''}
         <button class="fb-pill" data-fb="add-notes">${ic('plus')}<span>Add</span></button>
         <button class="fb-pill" data-fb="edit">${ic('sliders')}<span>Look</span></button>
       </div>`;
@@ -410,7 +449,6 @@ function renderNotes() {
     return;
   }
 
-  // Root Notes Home
   banner.hidden = true;
   nbViewer.hidden = true;
   grid.hidden = false;
@@ -431,8 +469,8 @@ function renderNotes() {
       ${folders.length
         ? `<div class="folder-grid">${folders.map(folderCardHtml).join('')}</div>`
         : `<button class="folder-cta" data-new-folder>
-            <span class="fcta-ic">📖</span>
-            <span><b>Group your notes into a Notebook or Folder</b><small>Pick Notebook, Folder, Binder, Letter Pouch or Keepsake Box</small></span>
+            <span class="fcta-ic">${Emblems.renderEmblem('book', 'fcta-emblem')}</span>
+            <span><b>Group your notes into a Notebook or Folder</b><small>Custom emblems, 5 physical looks &amp; optional padlock</small></span>
             ${ic('chevr')}
           </button>`}`;
   } else {
@@ -472,11 +510,8 @@ function bindHome() {
   $('#folderBackBtn').addEventListener('click', () => { location.replace('#notes'); });
   $('#newFolderBtn').addEventListener('click', () => folderForm(null));
   $('#themeBtn').addEventListener('click', () => Themes.openThemeSheet(() => renderNotes()));
-  $('#skyPill').addEventListener('click', () => Themes.openThemeSheet(() => {
-    if (document.body.dataset.tab === 'calendar') renderCalendar(); else renderNotes();
-  }));
   const syncBtn = $('#syncBtn');
-  if (syncBtn) syncBtn.addEventListener('click', () => Sync.openSyncSheet(refreshAfterSync));
+  if (syncBtn) syncBtn.addEventListener('click', () => Sync.openSyncSheet(refreshAfterData));
 
   $('#searchBtn').addEventListener('click', () => {
     const bar = $('#searchBar');
@@ -524,7 +559,7 @@ function bindHome() {
     const dot = e.target.closest('[data-nb-goto]');
     if (dot) {
       const target = +dot.dataset.nbGoto;
-      if (target !== nbPageIdx) flipNotebookPage(target > nbPageIdx ? (target - nbPageIdx) : (target - nbPageIdx));
+      if (target !== nbPageIdx) flipNotebookPage(target - nbPageIdx);
       return;
     }
     const open = e.target.closest('[data-open-note]');
@@ -589,14 +624,15 @@ function longPress(root, sel, cb) {
 }
 
 /* ====================================================================== */
-/* folder sheets & note grouping                                          */
+/* folder sheets, custom emblems & padlock toggling                       */
 /* ====================================================================== */
 
 function folderForm(folder, { initialNoteIds = [], onSaved } = {}) {
   const editing = !!folder;
   let style = folder ? (folder.style || 'notebook') : 'notebook';
   let color = folder ? (folder.color || FOLDER_COLORS[0]) : FOLDER_COLORS[S.folders.length % FOLDER_COLORS.length];
-  let emoji = folder ? (folder.emoji || '📔') : FOLDER_EMOJI[S.folders.length % FOLDER_EMOJI.length];
+  let emblem = folder ? (folder.emblem || 'leaf') : Emblems.EMBLEMS[S.folders.length % Emblems.EMBLEMS.length].id;
+  let lockHash = folder ? (folder.lockHash || null) : null;
 
   const s = UI.openSheet({
     title: editing ? 'Customize group' : 'New group / notebook',
@@ -606,12 +642,19 @@ function folderForm(folder, { initialNoteIds = [], onSaved } = {}) {
       <label class="field"><span>Name</span><input id="ffName" maxlength="40" placeholder="e.g. Travel Diary, Poetry, Recipes" value="${esc(folder ? folder.name : '')}" required></label>
       <div class="flabel">Look</div>
       <div class="fstyle-grid" id="ffStyle">
-        ${FOLDER_STYLES.map(st => `<button type="button" class="fstyle-opt${st.id === style ? ' on' : ''}" data-st="${st.id}"><span>${st.icon}</span><b>${esc(st.name)}</b><small>${esc(st.desc)}</small></button>`).join('')}
+        ${FOLDER_STYLES.map(st => `<button type="button" class="fstyle-opt${st.id === style ? ' on' : ''}" data-st="${st.id}"><span class="fstyle-emb">${Emblems.renderEmblem(st.emblem)}</span><b>${esc(st.name)}</b><small>${esc(st.desc)}</small></button>`).join('')}
       </div>
       <div class="flabel">Cover colour</div>
       <div class="swatches" id="ffCol">${FOLDER_COLORS.map(c => `<button type="button" class="sw${c === color ? ' on' : ''}" data-c="${c}" style="--c:${c}" aria-label="${c}"></button>`).join('')}</div>
-      <div class="flabel">Emblem</div>
-      <div class="emo-grid small" id="ffEmo">${FOLDER_EMOJI.map(x => `<button type="button" data-e="${x}" class="${x === emoji ? 'on' : ''}">${x}</button>`).join('')}</div>
+      <div class="flabel">Custom emblem</div>
+      <div class="emblem-grid" id="ffEmb">${Emblems.EMBLEMS.map(e => `<button type="button" data-emb="${e.id}" class="${e.id === emblem ? 'on' : ''}" title="${esc(e.name)}" aria-label="${esc(e.name)}">${Emblems.renderEmblem(e.id)}</button>`).join('')}</div>
+      <div class="lock-row-card">
+        <div>
+          <b>${ic('lock')} Padlock protection</b>
+          <small id="ffLockLbl">${lockHash ? 'Numeric padlock enabled' : 'Optional numeric PIN lock'}</small>
+        </div>
+        <button type="button" class="btn ghost small-btn" id="ffLockBtn">${lockHash ? 'Remove lock' : 'Set padlock'}</button>
+      </div>
       <div class="dlg-actions">
         ${editing ? `<button type="button" class="btn danger ghost" data-del>${ic('trash')} Delete</button>` : ''}
         <button class="btn primary" type="submit">${editing ? 'Save look' : 'Create group'}</button>
@@ -622,7 +665,9 @@ function folderForm(folder, { initialNoteIds = [], onSaved } = {}) {
   const form = s.body.querySelector('form');
   const drawPreview = () => {
     const name = form.querySelector('#ffName').value.trim() || 'My Notebook';
-    form.querySelector('#ffPreview').innerHTML = folderCardHtml({ id: 'prev', name, style, color, emoji });
+    form.querySelector('#ffPreview').innerHTML = folderCardHtml({ id: 'prev', name, style, color, emblem, lockHash });
+    form.querySelector('#ffLockLbl').textContent = lockHash ? 'Numeric padlock enabled' : 'Optional numeric PIN lock';
+    form.querySelector('#ffLockBtn').textContent = lockHash ? 'Remove lock' : 'Set padlock';
   };
   drawPreview();
 
@@ -632,8 +677,19 @@ function folderForm(folder, { initialNoteIds = [], onSaved } = {}) {
     if (sb) { style = sb.dataset.st; for (const b of $$('[data-st]', form)) b.classList.toggle('on', b === sb); drawPreview(); return; }
     const cb = e.target.closest('[data-c]');
     if (cb) { color = cb.dataset.c; for (const b of $$('[data-c]', form)) b.classList.toggle('on', b === cb); drawPreview(); return; }
-    const eb = e.target.closest('[data-e]');
-    if (eb) { emoji = eb.dataset.e; for (const b of $$('[data-e]', form)) b.classList.toggle('on', b === eb); drawPreview(); return; }
+    const eb = e.target.closest('[data-emb]');
+    if (eb) { emblem = eb.dataset.emb; for (const b of $$('[data-emb]', form)) b.classList.toggle('on', b === eb); drawPreview(); return; }
+    if (e.target.closest('#ffLockBtn')) {
+      if (lockHash) {
+        lockHash = null;
+        drawPreview();
+        UI.toast('Padlock removed (save to apply)');
+      } else {
+        const h = await Lock.promptSetItemLock(form.querySelector('#ffName').value.trim() || 'this group');
+        if (h) { lockHash = h; drawPreview(); }
+      }
+      return;
+    }
     if (e.target.closest('[data-del]')) {
       await s.close();
       const count = S.notes.filter(n => n.folderId === folder.id).length;
@@ -650,9 +706,10 @@ function folderForm(folder, { initialNoteIds = [], onSaved } = {}) {
     const name = form.querySelector('#ffName').value.trim();
     if (!name) return;
     const f = editing
-      ? { ...folder, name, style, color, emoji }
-      : { id: uid(), name, style, color, emoji, order: S.folders.length, created: Date.now() };
+      ? { ...folder, name, style, color, emblem, lockHash }
+      : { id: uid(), name, style, color, emblem, lockHash, order: S.folders.length, created: Date.now() };
     await Store.saveFolder(f);
+    if (lockHash) Lock.markUnlocked(f.id); // creator stays unlocked until relocked
     for (const nid of initialNoteIds) {
       const n = Store.noteById(nid);
       if (n) await Store.saveNote({ ...n, folderId: f.id });
@@ -669,11 +726,13 @@ function folderForm(folder, { initialNoteIds = [], onSaved } = {}) {
 function folderMenu(fid) {
   const f = Store.folderById(fid);
   if (!f) return;
+  const locked = Lock.isItemLocked(f);
   const s = UI.openSheet({
     title: f.name,
     html: `<div class="menu">
       <button data-m="open">${ic('book')}<span>Open</span></button>
-      <button data-m="edit">${ic('sliders')}<span>Customize look</span></button>
+      <button data-m="edit">${ic('sliders')}<span>Customize look &amp; emblem</span></button>
+      <button data-m="lock">${ic(locked ? 'unlock' : 'lock')}<span>${locked ? 'Remove padlock' : 'Lock group with PIN'}</span></button>
       <button data-m="add">${ic('folderPlus')}<span>Add existing notes</span></button>
       <button data-m="del" class="danger">${ic('trash')}<span>Delete group</span></button>
     </div>`,
@@ -683,9 +742,34 @@ function folderMenu(fid) {
     if (!b) return;
     await s.close();
     if (b.dataset.m === 'open') openFolder(f.id);
-    if (b.dataset.m === 'edit') folderForm(f);
+    if (b.dataset.m === 'edit') {
+      if (Lock.isEffectivelyLocked(f)) {
+        const res = await Lock.promptUnlockItem(f, 'group');
+        if (!res || !res.unlocked) return;
+      }
+      folderForm(f);
+    }
+    if (b.dataset.m === 'lock') {
+      if (locked) {
+        const res = await Lock.promptUnlockItem(f, 'group');
+        if (!res || !res.unlocked) return;
+        await Store.saveFolder({ ...f, lockHash: null });
+        UI.toast('Padlock removed');
+      } else {
+        const h = await Lock.promptSetItemLock(f.name);
+        if (!h) return;
+        await Store.saveFolder({ ...f, lockHash: h });
+        Lock.lockItemSession(f.id);
+        UI.toast(`Locked “${f.name}”`);
+      }
+      renderNotes();
+    }
     if (b.dataset.m === 'add') addNotesToFolderSheet(f);
     if (b.dataset.m === 'del') {
+      if (Lock.isEffectivelyLocked(f)) {
+        const res = await Lock.promptUnlockItem(f, 'group');
+        if (!res || !res.unlocked) return;
+      }
       const count = S.notes.filter(n => n.folderId === f.id).length;
       if (!(await UI.confirmDialog(`Delete “${f.name}”?`, { detail: count ? `Its ${count} note${count > 1 ? 's' : ''} will stay safe as loose notes.` : 'This group is empty.' }))) return;
       await Store.deleteFolder(f.id, { deleteNotes: false });
@@ -705,7 +789,7 @@ function addNotesToFolderSheet(folder) {
       ? `<div class="pick-list" id="addNoteList">${list.map(n => `
           <button class="pick" data-id="${n.id}">
             <span class="pick-box"></span>
-            <span><b>${esc(n.title || textOf(n.html).slice(0, 44) || 'Untitled')}</b>
+            <span><b>${esc(n.title || (Lock.isEffectivelyLocked(n) ? 'Locked note' : textOf(n.html).slice(0, 44)) || 'Untitled')}</b>
             <small>${n.folderId && Store.folderById(n.folderId) ? `Currently in ${esc(Store.folderById(n.folderId).name)}` : 'Loose note'}</small></span>
           </button>`).join('')}</div>
         <div class="dlg-actions"><button class="btn primary" id="addNotesConfirm" disabled>Add selected</button></div>`
@@ -737,7 +821,7 @@ function groupSelectedSheet(noteIds) {
   const s = UI.openSheet({
     title: `Group ${noteIds.length} note${noteIds.length > 1 ? 's' : ''}`,
     html: `<div class="cal-list">
-      ${S.folders.map(f => `<button class="cal-row" data-fid="${f.id}"><span class="cal-emo" style="--c:${esc(f.color)}">${esc(f.emoji || '📔')}</span><span>${esc(f.name)}</span></button>`).join('')}
+      ${S.folders.map(f => `<button class="cal-row" data-fid="${f.id}"><span class="cal-emo cal-emb" style="--c:${esc(f.color)}">${Emblems.renderEmblem(f.emblem || f.emoji || 'leaf')}</span><span>${esc(f.name)}</span></button>`).join('')}
       <button class="cal-row add" data-fid="new"><span class="cal-emo">${ic('plus')}</span><span>Create new group / notebook</span></button>
     </div>`,
   });
@@ -767,8 +851,8 @@ function moveNoteSheet(noteId) {
   const s = UI.openSheet({
     title: 'Move to group',
     html: `<div class="cal-list">
-      ${n.folderId ? `<button class="cal-row" data-fid="none"><span class="cal-emo">📄</span><span>Remove from group (loose note)</span></button>` : ''}
-      ${S.folders.map(f => `<button class="cal-row${f.id === n.folderId ? ' on' : ''}" data-fid="${f.id}"><span class="cal-emo" style="--c:${esc(f.color)}">${esc(f.emoji || '📔')}</span><span>${esc(f.name)}</span>${f.id === n.folderId ? ic('check') : ''}</button>`).join('')}
+      ${n.folderId ? `<button class="cal-row" data-fid="none"><span class="cal-emo">${ic('file')}</span><span>Remove from group (loose note)</span></button>` : ''}
+      ${S.folders.map(f => `<button class="cal-row${f.id === n.folderId ? ' on' : ''}" data-fid="${f.id}"><span class="cal-emo cal-emb" style="--c:${esc(f.color)}">${Emblems.renderEmblem(f.emblem || f.emoji || 'leaf')}</span><span>${esc(f.name)}</span>${f.id === n.folderId ? ic('check') : ''}</button>`).join('')}
       <button class="cal-row add" data-fid="new"><span class="cal-emo">${ic('plus')}</span><span>New group / notebook</span></button>
     </div>`,
   });
@@ -790,10 +874,12 @@ function moveNoteSheet(noteId) {
 function noteMenu(id) {
   const n = Store.noteById(id);
   if (!n) return;
+  const locked = Lock.isItemLocked(n);
   const s = UI.openSheet({
     title: n.title || 'Untitled',
     html: `<div class="menu">
       <button data-m="move">${ic('folder')}<span>${n.folderId ? 'Change group / folder' : 'Move to group / notebook'}</span></button>
+      <button data-m="lock">${ic(locked ? 'unlock' : 'lock')}<span>${locked ? 'Remove padlock' : 'Lock note with PIN'}</span></button>
       <button data-m="pin">${ic('pin')}<span>${n.pinned ? 'Unpin' : 'Pin to top'}</span></button>
       <button data-m="dup">${ic('copy')}<span>Duplicate</span></button>
       <button data-m="del" class="danger">${ic('trash')}<span>Delete</span></button></div>`,
@@ -803,9 +889,35 @@ function noteMenu(id) {
     if (!b) return;
     await s.close();
     if (b.dataset.m === 'move') { moveNoteSheet(id); return; }
+    if (b.dataset.m === 'lock') {
+      if (locked) {
+        const res = await Lock.promptUnlockItem(n, 'note');
+        if (!res || !res.unlocked) return;
+        await Store.saveNote({ ...n, lockHash: null });
+        UI.toast('Padlock removed');
+      } else {
+        const h = await Lock.promptSetItemLock(n.title || 'this note');
+        if (!h) return;
+        await Store.saveNote({ ...n, lockHash: h });
+        Lock.lockItemSession(n.id);
+        UI.toast('Note locked');
+      }
+      refresh();
+      return;
+    }
     if (b.dataset.m === 'pin') await Store.saveNote({ ...n, pinned: !n.pinned });
-    if (b.dataset.m === 'dup') await Store.saveNote({ ...n, id: uid(), title: n.title ? `${n.title} (copy)` : '', created: Date.now(), updated: Date.now(), pinned: false });
+    if (b.dataset.m === 'dup') {
+      if (Lock.isEffectivelyLocked(n)) {
+        const res = await Lock.promptUnlockItem(n, 'note');
+        if (!res || !res.unlocked) return;
+      }
+      await Store.saveNote({ ...n, id: uid(), title: n.title ? `${n.title} (copy)` : '', created: Date.now(), updated: Date.now(), pinned: false, lockHash: null });
+    }
     if (b.dataset.m === 'del') {
+      if (Lock.isEffectivelyLocked(n)) {
+        const res = await Lock.promptUnlockItem(n, 'note');
+        if (!res || !res.unlocked) return;
+      }
       if (!(await UI.confirmDialog('Delete this note?', { detail: 'This cannot be undone.' }))) return;
       await Store.deleteNote(id);
       UI.toast('Note deleted');
@@ -817,7 +929,7 @@ function noteMenu(id) {
 function refresh() { if (document.body.dataset.tab === 'calendar') renderCalendar(); else renderNotes(); }
 
 /* ====================================================================== */
-/* calendar + 3D page flip animation                                      */
+/* calendar + butter-smooth GPU 3D page-flip animation                    */
 /* ====================================================================== */
 
 function chipsHtml(active, { addBtn = false, editActive = false } = {}) {
@@ -828,36 +940,51 @@ function chipsHtml(active, { addBtn = false, editActive = false } = {}) {
 
 function calNotes() { return S.notes.filter(n => n.date && (calSel === 'all' || n.calendarId === calSel)); }
 
-let flipBusy = false;
-function animateMonthFlip(dir, updateFn) {
-  const stage = $('#calStage');
+let flipAnim = null;
+function animateMonthFlip(dir, updateGridFn) {
   const card = $('#calCard');
-  if (!stage || !card || flipBusy || matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    updateFn();
+  const inner = $('#calInner');
+  if (!card || !inner || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    updateGridFn();
     return;
   }
-  flipBusy = true;
-  // Snapshot the outgoing month page as a 3D turning leaf
-  const leaf = card.cloneNode(true);
-  leaf.removeAttribute('id');
-  leaf.classList.add('cal-flip-leaf', dir > 0 ? 'flip-next' : 'flip-prev');
+  if (flipAnim) {
+    flipAnim.cancel();
+    flipAnim = null;
+    for (const old of $$('.cal-sheet-flip', card)) old.remove();
+  }
+
+  // Snapshot ONLY the lightweight month header + grid (no heavy shadows or filters)
+  const leaf = document.createElement('div');
+  leaf.className = `cal-sheet-flip ${dir > 0 ? 'dir-next' : 'dir-prev'}`;
   leaf.setAttribute('aria-hidden', 'true');
-  stage.appendChild(leaf);
+  leaf.innerHTML = `<div class="csf-front">${inner.innerHTML}</div><div class="csf-shade"></div><div class="csf-back"></div>`;
+  card.appendChild(leaf);
 
-  // Render the new month underneath immediately so it is revealed as the old page turns away
-  updateFn();
-  card.classList.add('cal-reveal', dir > 0 ? 'reveal-next' : 'reveal-prev');
+  // Immediately update the underlying calendar month grid (deferring heavy day preview hydration)
+  updateGridFn();
 
-  const cleanup = () => {
+  // Smooth GPU-composited Web Animations API 3D turn (zero layout thrashing, locked 60fps)
+  const startRot = dir > 0 ? 'rotateY(0deg)' : 'rotateY(0deg)';
+  const midRot = dir > 0 ? 'rotateY(-62deg) translateZ(14px)' : 'rotateY(62deg) translateZ(14px)';
+  const endRot = dir > 0 ? 'rotateY(-118deg) translateZ(4px)' : 'rotateY(118deg) translateZ(4px)';
+
+  const shade = leaf.querySelector('.csf-shade');
+  shade.animate([{ opacity: 0 }, { opacity: 0.42, offset: 0.48 }, { opacity: 0.65 }], { duration: 420, easing: 'cubic-bezier(0.22, 0.61, 0.36, 1)', fill: 'forwards' });
+
+  flipAnim = leaf.animate([
+    { transform: startRot, opacity: 1 },
+    { transform: midRot, opacity: 0.98, offset: 0.48 },
+    { transform: endRot, opacity: 0 },
+  ], { duration: 420, easing: 'cubic-bezier(0.22, 0.61, 0.36, 1)', fill: 'forwards' });
+
+  flipAnim.onfinish = () => {
     leaf.remove();
-    card.classList.remove('cal-reveal', 'reveal-next', 'reveal-prev');
-    flipBusy = false;
+    flipAnim = null;
   };
-  setTimeout(cleanup, 460);
 }
 
-function renderCalendar() {
-  $('#calChips').innerHTML = chipsHtml(calSel, { addBtn: true, editActive: true });
+function renderCalendarGridOnly() {
   $('#monthLbl').textContent = `${MON[calM]} ${calY}`;
   const marks = new Map();
   for (const n of calNotes()) {
@@ -866,6 +993,11 @@ function renderCalendar() {
     marks.get(n.date).push(c ? c.color : '#e8b31a');
   }
   $('#calGrid').innerHTML = monthGridHtml(calY, calM, { selected: calDay, marks });
+}
+
+function renderCalendar() {
+  $('#calChips').innerHTML = chipsHtml(calSel, { addBtn: true, editActive: true });
+  renderCalendarGridOnly();
   const active = calSel === 'all' ? null : Store.calById(calSel);
   if (active) $('#calView').style.setProperty('--accent', active.color);
   else $('#calView').style.removeProperty('--accent');
@@ -879,7 +1011,8 @@ function renderDay() {
     <div class="day-head"><div><h2>${esc(fmtLong(calDay))}</h2><small>${active ? `${esc(active.emoji)} ${esc(active.name)}` : 'All calendars'} · ${notes.length ? `${notes.length} note${notes.length > 1 ? 's' : ''}` : 'nothing yet'}</small></div></div>
     <div class="day-notes">${notes.map(n => {
       const c = Store.calById(n.calendarId);
-      return `<button class="day-note" data-id="${n.id}">${previewHtml(n)}<span class="dn-text"><b>${esc(n.title || 'Untitled')}</b><small>${esc(textOf(n.html).slice(0, 120)) || '&nbsp;'}</small><em><i class="dot" style="background:${esc(c ? c.color : '#888')}"></i>${esc(c ? c.name : '')}</em></span></button>`;
+      const locked = Lock.isEffectivelyLocked(n);
+      return `<button class="day-note" data-id="${n.id}">${previewHtml(n)}<span class="dn-text"><b>${esc(n.title || 'Untitled')}</b><small>${locked ? 'Padlock protected' : (esc(textOf(n.html).slice(0, 120)) || '&nbsp;')}</small><em><i class="dot" style="background:${esc(c ? c.color : '#888')}"></i>${esc(c ? c.name : '')}</em></span></button>`;
     }).join('')}</div>
     ${notes.length ? '' : `<p class="day-empty">No note attached to this day${active ? ` in ${esc(active.name)}` : ''}.</p>`}
     <div class="day-actions"><button class="btn primary" data-day="new">${ic('plus')} New note for this day</button><button class="btn ghost" data-day="attach">${ic('link')} Attach existing</button></div>`;
@@ -912,7 +1045,7 @@ function bindCalendar() {
       calM += d;
       if (calM < 0) { calM = 11; calY--; }
       if (calM > 11) { calM = 0; calY++; }
-      renderCalendar();
+      renderCalendarGridOnly();
     });
   };
   $('#prevM').addEventListener('click', () => shift(-1));
@@ -921,13 +1054,16 @@ function bindCalendar() {
     const t = new Date();
     const ty = t.getFullYear(), tm = t.getMonth();
     const curVal = calY * 12 + calM, tgtVal = ty * 12 + tm;
-    const apply = () => { calY = ty; calM = tm; calDay = today(); renderCalendar(); };
-    if (curVal !== tgtVal) animateMonthFlip(tgtVal > curVal ? 1 : -1, apply);
-    else apply();
+    if (curVal !== tgtVal) {
+      animateMonthFlip(tgtVal > curVal ? 1 : -1, () => { calY = ty; calM = tm; calDay = today(); renderCalendarGridOnly(); });
+      setTimeout(() => renderDay(), 430);
+    } else {
+      calDay = today();
+      renderCalendar();
+    }
   });
   $('#monthBtn').addEventListener('click', monthPicker);
 
-  // Swipe the month grid left/right with 3D page flip
   let sx = null, sy = 0;
   const grid = $('#calGrid');
   grid.addEventListener('pointerdown', e => { sx = e.clientX; sy = e.clientY; });
@@ -968,7 +1104,7 @@ function monthPicker() {
       const targetM = +mb.dataset.m;
       const dir = (y * 12 + targetM) >= (calY * 12 + calM) ? 1 : -1;
       s.close();
-      animateMonthFlip(dir, () => { calY = y; calM = targetM; renderCalendar(); });
+      animateMonthFlip(dir, () => { calY = y; calM = targetM; renderCalendarGridOnly(); });
     }
   });
 }
@@ -980,7 +1116,7 @@ function attachSheet() {
     cls: 'tall',
     html: list.length ? `<div class="pick-list">${list.map(n => {
       const c = Store.calById(n.calendarId);
-      return `<button class="pick" data-id="${n.id}"><i class="dot" style="background:${esc(c ? c.color : '#888')}"></i><span><b>${esc(n.title || textOf(n.html).slice(0, 40) || 'Untitled')}</b><small>${esc(c ? c.name : '')}${n.date ? ` · now on ${fmtShort(n.date)}` : ' · no date'}</small></span></button>`;
+      return `<button class="pick" data-id="${n.id}"><i class="dot" style="background:${esc(c ? c.color : '#888')}"></i><span><b>${esc(n.title || (Lock.isEffectivelyLocked(n) ? 'Locked note' : textOf(n.html).slice(0, 40)) || 'Untitled')}</b><small>${esc(c ? c.name : '')}${n.date ? ` · now on ${fmtShort(n.date)}` : ' · no date'}</small></span></button>`;
     }).join('')}</div>` : '<p class="day-empty">No other notes yet.</p>',
   });
   s.body.addEventListener('click', async e => {
