@@ -67,8 +67,8 @@ function variablePath(s) {
     for (let k = 0; k < 4; k++) { const j = (k + 1) % 4; area += pts[k * 2] * pts[j * 2 + 1] - pts[j * 2] * pts[k * 2 + 1]; }
     if (area < 0) pts = [pts[6], pts[7], pts[4], pts[5], pts[2], pts[3], pts[0], pts[1]];
     path.moveTo(pts[0], pts[1]);
+    // No closePath(): fill() closes each piece anyway, and the call gets very slow on long strokes.
     path.lineTo(pts[2], pts[3]); path.lineTo(pts[4], pts[5]); path.lineTo(pts[6], pts[7]);
-    path.closePath();
   }
   return path;
 }
