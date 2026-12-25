@@ -83,7 +83,7 @@ export async function setMenuAdVisible(visible) {
 /* Google Play Billing — One-Time Pro Unlock Sheet                        */
 /* ====================================================================== */
 
-export function openPaywallSheet(featureName = 'PixelCore Animated Themes & Custom Photos', onUnlocked) {
+export function openPaywallSheet(featureName = 'Live Pixel Themes & Custom Photos', onUnlocked) {
   if (isProUnlocked()) {
     onUnlocked && onUnlocked();
     return null;
@@ -97,8 +97,8 @@ export function openPaywallSheet(featureName = 'PixelCore Animated Themes & Cust
         <p>Support Cozy Notes with a single Google Play purchase. Pay with GCash, Maya, or card at Play Store checkout—restored automatically by Google Play.</p>
       </div>
       <ul class="pro-perks">
-        <li><b>16 Animated PixelCore Themes</b> — lit 2D pixel worlds with rustling leaves, blooming sakura fields, snowfall &amp; glow</li>
-        <li><b>PixelCore Menu Themes</b> — living animated backdrops with unique custom calendar designs</li>
+        <li><b>18 Live Pixel Wallpapers</b> — city lights, sakura, northern lights, coral reef &amp; more</li>
+        <li><b>Pixel Menu Themes</b> — living animated backdrops with unique custom calendar designs</li>
         <li><b>Custom Image Backgrounds</b> — import your own photos onto any note page</li>
         <li><b>Ad-Free Menu</b> — permanently removes menu banner ads</li>
       </ul>

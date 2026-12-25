@@ -1,9 +1,10 @@
 // Cozy note backgrounds:
 // Page 1: Curated Standard themes (illustrated & stationery papers — no Ringed planet, no SkyMood live weather).
-// Page 2: PixelCore WebGL2 animated lit scenes (detailed backgrounds with rustling leaves, blooming fields, glow & particles).
+// Page 2: live pixel wallpapers (js/pixel/), drawn in a worker.
 
 import { rng } from './util.js';
-import { PIXEL_SCENES, pixelSceneById, mountPixelScene, unmountPixelScene } from './pixelcore-scenes.js';
+import { PIXEL_SCENES, pixelSceneById } from './pixel/list.js';
+import { mountPixelScene, unmountPixelScene } from './pixel/host.js';
 
 const uri = s => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(s)}`;
 const svg = (vb, body, extra = '') => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vb}" ${extra}>${body}</svg>`;
@@ -190,13 +191,15 @@ const libraryShelf = uri(svg('0 0 400 130', `
 </g>`, 'preserveAspectRatio="xMidYMax slice"'));
 
 /* ---------- particles ---------- */
+// Every moving particle is a layer the phone has to composite each frame, so keep the counts modest.
+const MAX_TWINKLE = 14;
 
 function dots(n, seed, o = {}) {
   const r = rng(seed);
   const { color = '#fff', min = .25, max = .7, tw = .5, glow = 0, top = 0, bottom = 100 } = o;
-  let h = '';
+  let h = '', moving = 0;
   for (let i = 0; i < n; i++) {
-    const s = min + r() * (max - min), twk = r() < tw;
+    const s = min + r() * (max - min), twk = r() < tw && moving++ < MAX_TWINKLE;
     const style = `left:${f2(r() * 100)}%;top:${f2(top + r() * (bottom - top))}%;width:${f2(s)}cqmin;height:${f2(s)}cqmin;background:${color};opacity:${f2(.35 + r() * .65)};${glow ? `box-shadow:0 0 ${glow}cqmin ${color};` : ''}--d:${f2(1.6 + r() * 3)}s;--dl:-${f2(r() * 4)}s`;
     h += `<span class="pt${twk ? ' tw' : ''}" style="${style}"></span>`;
   }
@@ -222,7 +225,7 @@ function drift(n, seed, o) {
   for (let i = 0; i < n; i++) {
     const s = size[0] + r() * (size[1] - size[0]), d = dur[0] + r() * (dur[1] - dur[0]);
     const r0 = spin ? f2(r() * 360) : 0, r1 = spin ? f2(r0 + (r() < .5 ? -1 : 1) * spin) : 0;
-    h += `<div class="${dir}" style="left:${f2(r() * 100)}%;font-size:${f2(s)}cqmin;--d:${f2(d)}s;--dl:-${f2(r() * d)}s;transform:translateY(${f2(r() * 100)}%)"><div class="sy" style="--sx:${f2(sway * (r() < .5 ? -1 : 1))};--sd:${f2(2 + r() * 3)}s;--r0:${r0}deg;--r1:${r1}deg">${child(r)}</div></div>`;
+    h += `<div class="${dir}" style="left:${f2(r() * 100)}%;font-size:${f2(s)}cqmin;--d:${f2(d)}s;--dl:-${f2(r() * d)}s;transform:translateY(${f2(r() * 100)}%)"><div class="${sway || spin ? 'sy' : 'sy0'}" style="--sx:${f2(sway * (r() < .5 ? -1 : 1))};--sd:${f2(2 + r() * 3)}s;--r0:${r0}deg;--r1:${r1}deg">${child(r)}</div></div>`;
   }
   return h;
 }
@@ -335,7 +338,7 @@ export const BGS = [
     id: 'rain', name: 'Rainy window', ui: 'dark', ink: '#eef3f8',
     base: 'linear-gradient(180deg, #2a3646 0%, #1e2834 55%, #151c26 100%)',
     html: () => bokeh(16, 3, ['#ffb86b', '#ff8f70', '#ffd98e', '#8fb8ff', '#ffcf9e'], { min: 6, max: 18, top: 40 }) +
-      drift(55, 4, { child: () => '<i style="width:.12em;height:4em;background:linear-gradient(transparent,#c8dcff88)"></i>', size: [1.2, 2], dur: [.7, 1.3], sway: 0 }) +
+      drift(34, 4, { child: () => '<i style="width:.12em;height:4em;background:linear-gradient(transparent,#c8dcff88)"></i>', size: [1.2, 2], dur: [.7, 1.3], sway: 0 }) +
       dots(26, 8, { color: 'radial-gradient(circle at 35% 30%, #ffffffcc, #9fb7d433 60%, transparent 70%)', min: .8, max: 2.4, tw: 0 }),
   },
   {
@@ -357,7 +360,7 @@ export const BGS = [
     base: 'linear-gradient(180deg, #121a30 0%, #1f2f52 55%, #3a4f78 100%)',
     html: () => img(fullMoon(), 'right:4cqmin;top:6cqh;width:36cqmin') + dots(40, 18, { min: .15, max: .45, tw: .5, bottom: 50 }) +
       img(cabin, 'left:0;bottom:0;width:100%;height:30cqh;object-fit:cover;object-position:bottom') +
-      drift(60, 19, { child: r => `<i style="width:1em;height:1em;border-radius:50%;background:#fff;opacity:${f2(.5 + r() * .5)}"></i>`, size: [.5, 1.4], dur: [9, 18], sway: 2.5 }),
+      drift(34, 19, { child: r => `<i style="width:1em;height:1em;border-radius:50%;background:#fff;opacity:${f2(.5 + r() * .5)}"></i>`, size: [.5, 1.4], dur: [9, 18], sway: 2.5 }),
   },
   {
     id: 'dusk', name: 'Lavender dusk', ui: 'dark', ink: '#fff3f0',

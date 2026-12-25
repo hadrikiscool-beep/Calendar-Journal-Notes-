@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Cozy Notes</title>
-<meta name="claude:search" content="A cozy notes and journal app with handcrafted and PixelCore animated themes, unique themed calendars with smooth page-flip animations, customizable notebooks and folders with custom emblems, numeric padlock security, multi-page notes, a top-down wooden stationery drawer, and a draggable quick-action oval.">
+<meta name="claude:search" content="A cozy notes and journal app with handcrafted and live pixel themes, unique themed calendars with smooth page-flip animations, customizable notebooks and folders with custom emblems, numeric padlock security, multi-page notes, a top-down wooden stationery drawer, and a draggable quick-action oval.">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="theme-color" content="#dce6c8">
 <meta name="color-scheme" content="light dark">
@@ -15,10 +15,45 @@
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <link rel="stylesheet" href="fonts/fonts.css">
 <link rel="stylesheet" href="css/app.css">
+<link rel="modulepreload" href="js/app.js">
+<link rel="modulepreload" href="js/util.js">
+<link rel="modulepreload" href="js/store.js">
+<link rel="modulepreload" href="js/db.js">
+<link rel="modulepreload" href="js/ui.js">
+<link rel="modulepreload" href="js/ink.js">
+<link rel="modulepreload" href="js/editor.js">
+<link rel="modulepreload" href="js/stickers.js">
+<link rel="modulepreload" href="js/fonts.js">
+<link rel="modulepreload" href="js/emblems.js">
+<link rel="modulepreload" href="js/lock.js">
+<link rel="modulepreload" href="js/drawer.js">
+<link rel="modulepreload" href="js/monetize.js">
+<link rel="modulepreload" href="js/flavor.js">
+<link rel="modulepreload" href="js/config.js">
+<link rel="modulepreload" href="js/native.js">
+<link rel="modulepreload" href="js/backgrounds.js">
+<link rel="modulepreload" href="js/calgrid.js">
+<link rel="modulepreload" href="js/sync.js">
+<link rel="modulepreload" href="js/themes.js">
+<link rel="modulepreload" href="js/pixel/list.js">
+<link rel="modulepreload" href="js/pixel/host.js">
 </head>
 <body data-tab="notes" data-menu-theme="forest" data-menu-ui="light" data-menu-mode="standard">
 
 <div id="menuBg" class="menu-bg" aria-hidden="true"></div>
+<script>
+// Show the chosen menu theme at once, before the app itself has loaded.
+try {
+  var look = JSON.parse(localStorage.getItem('cozy-look') || 'null');
+  if (look) {
+    document.body.dataset.menuTheme = look.theme; document.body.dataset.menuUi = look.ui; document.body.dataset.menuMode = look.mode;
+    if (look.img) {
+      var mb = document.getElementById('menuBg'), im = new Image();
+      mb.style.background = look.base; im.className = 'px-img'; im.alt = ''; im.src = look.img; mb.appendChild(im);
+    }
+  }
+} catch (e) { /* defaults are fine */ }
+</script>
 
 <main id="home" class="view">
   <header class="top" id="homeTop">

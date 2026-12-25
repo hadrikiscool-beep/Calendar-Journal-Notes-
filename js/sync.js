@@ -161,7 +161,7 @@ export function openSyncSheet(onDataChanged) {
           <span class="sync-ic">${ic('sparkles')}</span>
           <div>
             <b>Cozy Notes Pro</b>
-            <small>${Monetize.isProUnlocked() ? 'Unlocked — PixelCore animated themes, custom photos &amp; ad-free menu active.' : 'Unlock PixelCore animated themes, custom photo backgrounds &amp; remove menu ads.'}</small>
+            <small>${Monetize.isProUnlocked() ? 'Unlocked — live pixel themes, custom photos &amp; ad-free menu active.' : 'Unlock live pixel themes, custom photo backgrounds &amp; remove menu ads.'}</small>
           </div>
         </div>
         ${Monetize.isProUnlocked() ? '' : `<div class="sync-actions"><button class="btn primary" id="syncProBtn">${ic('sparkles')} View Pro</button></div>`}

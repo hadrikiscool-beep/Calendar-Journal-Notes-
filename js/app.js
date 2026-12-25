@@ -1,6 +1,6 @@
 // App shell: routing, notes home with customizable folders/notebooks + custom emblems + padlocks,
-// smooth 60fps 3D calendar page flip, menu themes (Standard + PixelCore), and menu-only banner ads.
-import { $, $$, esc, ic, textOf, sanitize, today, fmtShort, fmtLong, MON, uid } from './util.js';
+// smooth 60fps 3D calendar page flip, menu themes (Standard + Pixel), and menu-only banner ads.
+import { $, $$, debounce, esc, ic, textOf, sanitize, today, fmtShort, fmtLong, MON, uid } from './util.js';
 import * as Store from './store.js';
 import * as UI from './ui.js';
 import * as Ink from './ink.js';
@@ -76,9 +76,11 @@ async function main() {
   bindCalendar();
   window.addEventListener('hashchange', route);
   window.addEventListener('cozy-relock', refresh);
-  new ResizeObserver(() => sizePreviews()).observe($('#home'));
+  let homeW = 0;
+  new ResizeObserver(() => { const w = $('#home').clientWidth; if (w && w !== homeW) { homeW = w; sizePreviews(); } }).observe($('#home'));
   await route();
   document.body.classList.add('ready');
+  (window.requestIdleCallback || setTimeout)(() => setTimeout(Store.gcBlobs, 3000));
 
   if (!isNative && 'serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
     const hadController = !!navigator.serviceWorker.controller;
@@ -189,65 +191,69 @@ async function createNote(fields = {}) {
 /* previews (locked notes blur content & display brass padlock!)          */
 /* ====================================================================== */
 
+// Only a shell: hydratePreviews() fills in the note itself once the card is near the screen.
 function previewHtml(n) {
   const locked = Lock.isEffectivelyLocked(n);
-  const pages = Store.notePages(n);
-  const p0 = pages[0] || n;
-  const st = p0.style || {};
-  const size = st.fontSize || 18;
-  const vars = `--nf:${st.fontFamily || FONTS[0].css};--ns:${size}px;--ts:${Math.max(24, Math.round(size * 1.55))}px;${st.color ? `--nc:${st.color};` : ''}`;
+  const pages = n.pages && n.pages.length > 1 ? n.pages.length : 1;
   return `<div class="pv${locked ? ' pv-locked' : ''}" data-pv="${n.id}">
     <div class="pv-bg"></div>
-    ${locked
-      ? `<div class="pv-lock-veil">${Lock.padlockSvg(false, 'pv-padlock')}<span>Locked note</span></div>`
-      : `<div class="pv-world"><div class="npage" style="${esc(vars)}">
-          <div class="meta"></div>
-          <div class="title-row"><div class="title">${esc(p0.title || '')}</div></div>
-          <div class="rule"></div>
-          <div class="body">${sanitize(p0.html || '')}</div>
-        </div><div class="pv-stk">${Editor.stickersHtml(p0.stickers || [])}</div></div>
-        <canvas class="pv-ink"></canvas>`}
+    ${locked ? `<div class="pv-lock-veil">${Lock.padlockSvg(false, 'pv-padlock')}<span>Locked note</span></div>` : ''}
     ${n.pinned ? `<span class="pv-pin">${ic('pin')}</span>` : ''}
     ${Lock.isItemLocked(n) && !locked ? `<span class="pv-lock-badge" title="Unlocked for session">${ic('unlock')}</span>` : ''}
-    ${pages.length > 1 && !locked ? `<span class="pv-pages">${ic('pages')}${pages.length}</span>` : ''}
+    ${pages > 1 && !locked ? `<span class="pv-pages">${ic('pages')}${pages}</span>` : ''}
   </div>`;
 }
 
-async function hydratePreviews(root) {
-  for (const el of $$('[data-pv]', root)) {
-    const n = Store.noteById(el.dataset.pv);
-    if (!n) continue;
-    await Store.preloadBlobs(n);
-    const p0 = Store.notePages(n)[0] || n;
-    const bg = p0.bg || { id: 'forest-canopy' };
-    const def = paintBg(el.querySelector('.pv-bg'), bg, { still: true, photoUrl: bg.blob ? Store.blobUrlSync(bg.blob) : '' });
-    const pg = el.querySelector('.npage');
-    if (pg) pg.style.setProperty('--ink', def.ink);
-    const world = el.querySelector('.pv-world');
-    if (world && def.page) world.style.background = def.page;
-    for (const img of $$('.stk img', el)) {
-      const s = (p0.stickers || []).find(x => x.id === img.closest('.stk').dataset.id);
-      if (s && s.kind === 'img') img.src = Store.blobUrlSync(s.v);
-    }
-  }
-  sizePreviews(root);
+const pvSeen = new IntersectionObserver(list => {
+  for (const e of list) if (e.isIntersecting) { pvSeen.unobserve(e.target); fillPreview(e.target); }
+}, { rootMargin: '300px 0px' });
+
+function hydratePreviews(root) {
+  for (const el of $$('[data-pv]', root)) pvSeen.observe(el);
 }
 
-function sizePreviews(root = document) {
-  for (const el of $$('[data-pv]', root)) {
-    const world = el.querySelector('.pv-world');
-    const c = el.querySelector('.pv-ink');
-    if (!world || !c) continue;
-    const w = el.clientWidth, h = el.clientHeight;
-    if (!w) continue;
-    const k = w / 400;
-    world.style.transform = `translate(0, ${-PV_CROP * k}px) scale(${k})`;
-    const d = Math.min(devicePixelRatio || 1, 2);
-    c.width = Math.round(w * d); c.height = Math.round(h * d);
-    const n = Store.noteById(el.dataset.pv);
-    const p0 = n ? (Store.notePages(n)[0] || n) : null;
-    if (p0 && p0.strokes && p0.strokes.length) Ink.render(c.getContext('2d'), p0.strokes, { z: k, r: 0, x: 0, y: -PV_CROP * k }, d, w, h);
+async function fillPreview(el) {
+  const n = Store.noteById(el.dataset.pv);
+  if (!n) return;
+  if (Store.blobIdsOf(n).length) await Store.preloadBlobs(n);
+  if (!el.isConnected) return;
+  const p0 = Store.notePages(n)[0] || n;
+  const bg = p0.bg || { id: 'forest-canopy' };
+  const def = paintBg(el.querySelector('.pv-bg'), bg, { still: true, photoUrl: bg.blob ? Store.blobUrlSync(bg.blob) : '' });
+  if (el.classList.contains('pv-locked')) return;
+  el.classList.toggle('pv-pixel', !!def.pixel && def.ui === 'dark');
+  const st = p0.style || {};
+  const size = st.fontSize || 18;
+  const vars = `--ink:${def.ink};--nf:${st.fontFamily || FONTS[0].css};--ns:${size}px;--ts:${Math.max(24, Math.round(size * 1.55))}px;${st.color ? `--nc:${st.color};` : ''}`;
+  el.querySelector('.pv-bg').insertAdjacentHTML('afterend', `<div class="pv-world"><div class="npage" style="${esc(vars)}">
+      <div class="meta"></div>
+      <div class="title-row"><div class="title">${esc(p0.title || '')}</div></div>
+      <div class="rule"></div>
+      <div class="body">${sanitize(p0.html || '')}</div>
+    </div><div class="pv-stk">${Editor.stickersHtml(p0.stickers || [])}</div></div>${p0.strokes && p0.strokes.length ? '<canvas class="pv-ink"></canvas>' : ''}`);
+  if (def.page) el.querySelector('.pv-world').style.background = def.page;
+  for (const img of $$('.stk img', el)) {
+    const s = (p0.stickers || []).find(x => x.id === img.closest('.stk').dataset.id);
+    if (s && s.kind === 'img') img.src = Store.blobUrlSync(s.v);
   }
+  sizePreview(el);
+}
+
+function sizePreviews(root = document) { for (const el of $$('[data-pv]', root)) sizePreview(el); }
+
+function sizePreview(el) {
+  const world = el.querySelector('.pv-world');
+  const w = el.clientWidth, h = el.clientHeight;
+  if (!world || !w) return;
+  const k = w / 400;
+  world.style.transform = `translate(0, ${-PV_CROP * k}px) scale(${k})`;
+  const c = el.querySelector('.pv-ink');
+  if (!c) return;
+  const d = Math.min(devicePixelRatio || 1, 2);
+  c.width = Math.round(w * d); c.height = Math.round(h * d);
+  const n = Store.noteById(el.dataset.pv);
+  const p0 = n ? (Store.notePages(n)[0] || n) : null;
+  if (p0 && p0.strokes && p0.strokes.length) Ink.render(c.getContext('2d'), p0.strokes, { z: k, r: 0, x: 0, y: -PV_CROP * k }, d, w, h);
 }
 
 /* ====================================================================== */
@@ -261,10 +267,15 @@ function refreshAfterData() {
   if (document.body.dataset.tab === 'calendar') renderCalendar(); else renderNotes();
 }
 
+const searchText = new WeakMap();
 function noteSearchText(n) {
   if (Lock.isEffectivelyLocked(n)) return (n.title || '').toLowerCase();
-  const pages = Store.notePages(n);
-  return pages.map(p => `${p.title || ''} ${textOf(p.html || '')}`).join(' ').toLowerCase();
+  let txt = searchText.get(n);   // a save replaces the note object, so this never goes stale
+  if (txt === undefined) {
+    txt = Store.notePages(n).map(p => `${p.title || ''} ${textOf(p.html || '')}`).join(' ').toLowerCase();
+    searchText.set(n, txt);
+  }
+  return txt;
 }
 
 function folderCardHtml(f) {
@@ -298,7 +309,7 @@ function folderCardHtml(f) {
 function noteCardHtml(n) {
   const locked = Lock.isEffectivelyLocked(n);
   const pages = Store.notePages(n);
-  const snippet = locked ? 'Tap to unlock' : textOf(n.html).slice(0, 80);
+  const snippet = locked ? 'Tap to unlock' : n.title ? '' : textOf(n.html).slice(0, 80);
   const sel = selectedNotes.has(n.id);
   const metaParts = [];
   if (locked) metaParts.push('Padlock protected');
@@ -518,7 +529,8 @@ function bindHome() {
     bar.hidden = !bar.hidden;
     if (!bar.hidden) $('#searchIn').focus(); else { query = ''; $('#searchIn').value = ''; renderNotes(); }
   });
-  $('#searchIn').addEventListener('input', e => { query = e.target.value; renderNotes(); });
+  const search = debounce(() => renderNotes(), 120);
+  $('#searchIn').addEventListener('input', e => { query = e.target.value; search(); });
 
   $('#folderShelf').addEventListener('click', e => {
     if (e.target.closest('[data-new-folder]')) { folderForm(null); return; }
