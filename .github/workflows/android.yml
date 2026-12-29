@@ -1,5 +1,5 @@
 # Builds TWO separate Android APKs from the web app with Capacitor:
-#   1. Personal Edition (com.cozynotes.app): NO ads, NO paywall, all PixelCore themes unlocked.
+#   1. Personal Edition (com.cozynotes.app): NO ads, NO paywall, all Pixel themes unlocked.
 #   2. Play Store Edition (com.cozynotes.store): Menu-only banner ads & Google Play Billing Pro paywall.
 # On every push to main it publishes TWO separate signed APK releases on the repository's Releases page.
 name: Android APKs (Personal & Store)
@@ -129,7 +129,7 @@ jobs:
         run: |
           gh release create "v1.0.${{ github.run_number }}-personal" dist/personal/*.apk \
             --title "Cozy Notes Personal 1.0.${{ github.run_number }}" \
-            --notes "Personal edition (\`com.cozynotes.app\`): completely ad-free with all PixelCore animated themes and custom photo backgrounds unlocked. Installs cleanly over your existing Cozy Notes app." \
+            --notes "Personal edition (\`com.cozynotes.app\`): completely ad-free with all live pixel themes and custom photo backgrounds unlocked. Installs cleanly over your existing Cozy Notes app." \
             --latest
 
       - name: Publish Play Store Edition APK Release
@@ -139,5 +139,5 @@ jobs:
         run: |
           gh release create "v1.0.${{ github.run_number }}-store" dist/store/*.apk \
             --title "Cozy Notes Play Store Edition 1.0.${{ github.run_number }}" \
-            --notes "Play Store edition (\`com.cozynotes.store\`): includes menu-only small banner ads (never shown inside notes) and Google Play Billing one-time Pro unlock for PixelCore themes & custom image backgrounds. Installs side-by-side with your Personal edition." \
+            --notes "Play Store edition (\`com.cozynotes.store\`): includes menu-only small banner ads (never shown inside notes) and Google Play Billing one-time Pro unlock for Pixel themes & custom image backgrounds. Installs side-by-side with your Personal edition." \
             --latest=false

@@ -27,6 +27,9 @@ function closeTop(viaPop) {
   });
 }
 
+// Resolves once a closing sheet has finished stepping back in the history, so it is safe to navigate.
+export const idle = () => (ignorePops ? new Promise(r => { popWaiters.push(r); setTimeout(r, 400); }) : Promise.resolve());
+
 export const sheetOpen = () => stack.length > 0;
 export const closeSheet = () => closeTop(false);
 

@@ -123,7 +123,7 @@ export function renderDrawerHtml(cfg) {
 
           <!-- Compartment 2 (Top-right): Painter's Palette, Sticker Sheet, Extra Note Page -->
           <div class="dw-comp dw-comp-art">
-            <button class="dw-item dw-palette" data-act="bg" aria-label="Background and PixelCore themes" title="Palette — Note themes & PixelCore">
+            <button class="dw-item dw-palette" data-act="bg" aria-label="Background and pixel themes" title="Palette — Note themes & Pixel">
               <svg viewBox="0 0 92 74" aria-hidden="true">
                 <path d="M44 7 C20 7 6 22 6 39 C6 55 20 67 42 67 C51 67 56 62 56 56 C56 52 53 50 53 47 C53 43 57 41 62 41 H70 C81 41 86 34 86 27 C86 15 68 7 44 7 Z" fill="#d9ae7a" stroke="#966a3c" stroke-width="2"/>
                 <circle cx="24" cy="30" r="6.2" fill="#e05c52"/>

@@ -38,4 +38,6 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Tiny clicks when turning the padlock dials -->
+    <uses-permission android:name="android.permission.VIBRATE" />
 </manifest>

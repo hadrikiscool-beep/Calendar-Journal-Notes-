@@ -1,11 +1,12 @@
-// Menu Themes: Page 1 (Standard crafted themes) & Page 2 (PixelCore WebGL2 animated editions — Pro/Personal).
+// Menu Themes: Page 1 (Standard crafted themes) & Page 2 (live pixel wallpapers — Pro/Personal).
 // Each menu theme also ships its own unique custom-designed physical calendar frame!
 
 import { $, $$, esc, ic } from './util.js';
 import * as Store from './store.js';
 import * as UI from './ui.js';
 import * as Monetize from './monetize.js';
-import { pixelSceneForMenu, mountPixelScene, unmountPixelScene, renderPixelThumb } from './pixelcore-scenes.js';
+import { PIXEL_SCENES, pixelSceneById, pixelSceneForMenu, pixelThumb } from './pixel/list.js';
+import { mountPixelScene, unmountPixelScene, pixelThumbHtml } from './pixel/host.js';
 
 const uri = s => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(s)}`;
 const svg = (vb, body, extra = '') => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vb}" ${extra}>${body}</svg>`;
@@ -193,7 +194,8 @@ export function getMenuThemeConfig() {
   const saved = Store.getKv('menuTheme', 'forest');
   const mode = Store.getKv('menuThemeMode', 'standard'); // 'standard' | 'pixel'
   const id = MENU_THEMES.some(t => t.id === saved) ? saved : 'forest';
-  return { id, mode: mode === 'pixel' && Monetize.isProUnlocked() ? 'pixel' : 'standard' };
+  const pixel = (pixelSceneById(Store.getKv('menuPixel', '')) || pixelSceneForMenu(id)).id;
+  return { id, pixel, mode: mode === 'pixel' && Monetize.isProUnlocked() ? 'pixel' : 'standard' };
 }
 
 export function getMenuTheme() {
@@ -201,28 +203,38 @@ export function getMenuTheme() {
   return MENU_THEMES.find(t => t.id === id) || MENU_THEMES[0];
 }
 
+// Standard: id is a menu theme. Pixel: id is a wallpaper, and the matching calendar and buttons come with it.
 export async function setMenuTheme(id, mode = 'standard') {
+  if (mode === 'pixel') {
+    const px = pixelSceneById(id);
+    await Store.setKv('menuPixel', px.id);
+    id = px.cal;
+  }
   await Store.setKv('menuTheme', id);
   await Store.setKv('menuThemeMode', mode);
   applyMenuTheme();
 }
 
 export function applyMenuTheme() {
-  const { id, mode } = getMenuThemeConfig();
+  const { id, pixel, mode } = getMenuThemeConfig();
   const theme = MENU_THEMES.find(t => t.id === id) || MENU_THEMES[0];
   const bgEl = $('#menuBg');
-  const pxScene = mode === 'pixel' ? pixelSceneForMenu(theme.id) : null;
+  const pxScene = mode === 'pixel' ? pixelSceneById(pixel) : null;
   const ui = pxScene ? pxScene.ui : theme.ui;
 
   document.body.dataset.menuTheme = theme.id;
   document.body.dataset.menuUi = ui;
   document.body.dataset.menuMode = mode;
+  // index.html reads this before any script loads, so the app opens looking right.
+  try { localStorage.setItem('cozy-look', JSON.stringify({ theme: theme.id, ui, mode, base: pxScene ? pxScene.base : '', img: pxScene ? pixelThumb(pxScene.id) : '' })); } catch { /* ignore */ }
 
   if (bgEl) {
     bgEl.classList.add('bg');
+    const look = pxScene ? pxScene.id : `std-${theme.id}`, same = bgEl.dataset.look === look;
+    bgEl.dataset.look = look;
     if (pxScene) {
       mountPixelScene(bgEl, pxScene.id, { still: false });
-    } else {
+    } else if (!same) {
       unmountPixelScene(bgEl);
       const bd = theme.backdrop();
       bgEl.style.background = bd.bg;
@@ -241,7 +253,7 @@ export function applyMenuTheme() {
 }
 
 /* ====================================================================== */
-/* Two-Page Menu Theme Picker (Page 1: Standard · Page 2: PixelCore ✨)   */
+/* Two-Page Menu Theme Picker (Page 1: Standard · Page 2: Pixel ✨)       */
 /* ====================================================================== */
 
 export function openThemeSheet(onUpdated) {
@@ -253,7 +265,7 @@ export function openThemeSheet(onUpdated) {
     cls: 'tall',
     html: `<div class="seg" id="mtTabs">
         <button data-mtab="standard" class="${page === 'standard' ? 'on' : ''}">Standard</button>
-        <button data-mtab="pixel" class="${page === 'pixel' ? 'on' : ''}">PixelCore ✨${Monetize.hasPaywall() ? ' 🔒' : ''}</button>
+        <button data-mtab="pixel" class="${page === 'pixel' ? 'on' : ''}">Pixel ✨${Monetize.hasPaywall() ? ' 🔒' : ''}</button>
       </div>
       <div id="themeSheetRoot" class="theme-sheet"></div>`,
   });
@@ -278,21 +290,17 @@ export function openThemeSheet(onUpdated) {
         </div>`;
     } else {
       root.innerHTML = `
-        <p class="sheet-hint">Living 2D-lit pixel worlds built with PixelCore—rustling foliage, swaying flower fields, glowing lanterns &amp; animated weather.</p>
-        ${locked ? `<button class="pro-banner" id="mtProBanner"><span>✨ <b>Unlock PixelCore Menu Themes</b><small>One-time Google Play Pro unlock · No account needed</small></span>${ic('lock')}</button>` : ''}
+        <p class="sheet-hint">Hand-made pixel worlds that quietly move behind the menu. Each one brings a matching calendar.</p>
+        ${locked ? `<button class="pro-banner" id="mtProBanner"><span>✨ <b>Unlock Pixel Menu Themes</b><small>One-time Google Play Pro unlock · No account needed</small></span>${ic('lock')}</button>` : ''}
         <div class="mtheme-grid">
-          ${MENU_THEMES.map(t => {
-            const px = pixelSceneForMenu(t.id);
-            const thumb = renderPixelThumb(px.id);
-            return `<button class="mtheme-card${active.id === t.id && active.mode === 'pixel' ? ' on' : ''}${locked ? ' is-locked' : ''}" data-mt="${t.id}" data-mode="pixel">
+          ${PIXEL_SCENES.map(px => `<button class="mtheme-card${active.pixel === px.id && active.mode === 'pixel' ? ' on' : ''}${locked ? ' is-locked' : ''}" data-mt="${px.id}" data-mode="pixel">
               <span class="mtheme-sw mtheme-px">
-                ${thumb ? `<img class="px-img" src="${thumb}" alt="">` : ''}
+                ${pixelThumbHtml(px.id)}
                 ${locked ? `<i class="pro-lock-chip">${ic('lock')}</i>` : '<i class="px-badge">LIVE</i>'}
               </span>
               <b>${esc(px.name)}</b>
               <small>${esc(px.desc)}</small>
-            </button>`;
-          }).join('')}
+            </button>`).join('')}
         </div>`;
     }
   };
@@ -301,22 +309,22 @@ export function openThemeSheet(onUpdated) {
     const tab = e.target.closest('[data-mtab]');
     if (tab) { page = tab.dataset.mtab; render(); return; }
     if (e.target.closest('#mtProBanner')) {
-      Monetize.openPaywallSheet('PixelCore Animated Themes', () => { render(); onUpdated && onUpdated(); });
+      Monetize.openPaywallSheet('Live Pixel Themes', () => { render(); onUpdated && onUpdated(); });
       return;
     }
     const card = e.target.closest('[data-mt]');
     if (!card) return;
     const mode = card.dataset.mode;
     if (mode === 'pixel' && Monetize.hasPaywall()) {
-      Monetize.openPaywallSheet('PixelCore Animated Themes', async () => {
+      Monetize.openPaywallSheet('Live Pixel Themes', async () => {
         await setMenuTheme(card.dataset.mt, 'pixel');
         render();
         onUpdated && onUpdated();
       });
       return;
     }
+    for (const c of $$('[data-mt]', root)) c.classList.toggle('on', c === card);
     await setMenuTheme(card.dataset.mt, mode);
-    render();
     onUpdated && onUpdated();
   });
 

@@ -1,10 +1,10 @@
 // The note editor: rich text, multi-page notes, drawing layer with zoom/rotate, stickers & photos,
 // tall vertical draggable Undo/Redo/Save oval (with inline Simple Mode & covered naturally by keyboard),
-// top-down wooden stationery drawer, Note Details sheet, padlock locking, and 2-page Standard + PixelCore themes.
+// top-down wooden stationery drawer, Note Details sheet, padlock locking, and 2-page Standard + Pixel themes.
 import { $, $$, uid, clamp, debounce, esc, ic, fmtEdited, fmtShort, sanitize, textOf, MONTHS, today, parseYmd } from './util.js';
 import * as Ink from './ink.js';
 import { BGS, PIXEL_BGS, bgById, paintBg, clearBg } from './backgrounds.js';
-import { renderPixelThumb } from './pixelcore-scenes.js';
+import { pixelThumbHtml } from './pixel/host.js';
 import { STICKERS, stickerById, EMOJI } from './stickers.js';
 import { FONTS, SIZE_MIN, SIZE_MAX, SIZE_PRESETS, TEXT_COLORS, HIGHLIGHTS, PEN_COLORS } from './fonts.js';
 import { monthGridHtml, dowHtml } from './calgrid.js';
@@ -413,6 +413,7 @@ export async function openEditor(n, { isNew = false } = {}) {
     bg: p0.bg,
     style: { ...p0.style },
   };
+  Store.keepSig(n.id);
   await Store.preloadBlobs(note);
   fullViewportH = Math.max(fullViewportH, innerHeight);
   mode = '';
@@ -492,7 +493,7 @@ function applyDrawerConfigToUI() {
   if (cfg.simpleMode) setDrawerOpen(false);
   updateMeta();
   updateColorDot();
-  requestAnimationFrame(clampOrbToViewport);
+  requestAnimationFrame(() => clampOrbToViewport());
 }
 
 function setDrawerOpen(open) {
@@ -596,9 +597,9 @@ function applyOrbPos() {
 
 // Clamps against fullViewportH (NOT the shrunk keyboard height!) so when the user puts
 // the oval near the bottom, the on-screen keyboard naturally covers it instead of pushing it up.
-function clampOrbToViewport() {
+function clampOrbToViewport(size) {
   if (!E.actionOrb || !orbPos) return;
-  const r = E.actionOrb.getBoundingClientRect();
+  const r = size && size.h ? { width: size.w, height: size.h } : E.actionOrb.getBoundingClientRect();
   const w = r.width || 62, h = r.height || 176;
   const pad = 8;
   const maxH = Math.max(fullViewportH, innerHeight);
@@ -608,36 +609,39 @@ function clampOrbToViewport() {
 }
 
 function bindActionOval() {
-  const orb = E.actionOrb;
-  let dragging = false, moved = false, pid = null, sx = 0, sy = 0, ox = 0, oy = 0;
+  const orb = E.actionOrb, core = E.orbCore;
+  let drag = null;
 
   orb.addEventListener('pointerdown', e => {
-    dragging = true;
-    moved = false;
-    pid = e.pointerId;
-    sx = e.clientX; sy = e.clientY;
+    if (drag) return;
     const r = orb.getBoundingClientRect();
-    ox = r.left; oy = r.top;
-    orb.classList.add('grabbing');
+    // Opened out on a small screen it can be taller than fits: then the grip moves it and the rest scrolls.
+    const scrolls = core.scrollHeight > core.clientHeight + 4 && !e.target.closest('.oval-grip');
+    drag = { id: e.pointerId, sx: e.clientX, sy: e.clientY, ox: r.left, oy: r.top, w: r.width, h: r.height, top: core.scrollTop, scrolls, moved: false };
   });
 
   addEventListener('pointermove', e => {
-    if (!dragging || e.pointerId !== pid) return;
-    const dx = e.clientX - sx, dy = e.clientY - sy;
-    if (!moved && Math.hypot(dx, dy) > 7) moved = true;
-    if (!moved) return;
-    orbPos = { x: ox + dx, y: oy + dy };
-    clampOrbToViewport();
+    if (!drag || e.pointerId !== drag.id) return;
+    const dx = e.clientX - drag.sx, dy = e.clientY - drag.sy;
+    if (!drag.moved) {
+      if (Math.hypot(dx, dy) < 7) return;
+      drag.moved = true;
+      if (Math.abs(dx) > Math.abs(dy) * 1.4) drag.scrolls = false;   // sideways always means "move it"
+      if (!drag.scrolls) orb.classList.add('grabbing');
+    }
+    if (drag.scrolls) { core.scrollTop = drag.top - dy; return; }
+    orbPos = { x: drag.ox + dx, y: drag.oy + dy };
+    clampOrbToViewport(drag);
   });
 
   const end = e => {
-    if (!dragging || e.pointerId !== pid) return;
-    dragging = false;
+    if (!drag || e.pointerId !== drag.id) return;
     orb.classList.remove('grabbing');
-    if (moved && orbPos) {
-      Store.setKv('actionOvalPos', orbPos);
+    if (drag.moved) {
+      if (!drag.scrolls) Store.setKv('actionOvalPos', orbPos);
       orb._justDragged = performance.now();
     }
+    drag = null;
   };
   addEventListener('pointerup', end);
   addEventListener('pointercancel', end);
@@ -664,13 +668,13 @@ async function toggleNoteLock() {
   if (Lock.isItemLocked(note)) {
     const res = await Lock.promptUnlockItem(note, 'note');
     if (!res || !res.unlocked) return;
-    note.lockHash = null;
+    Object.assign(note, Lock.NO_LOCK);
     changed({ hist: false });
     UI.toast('Padlock removed from note');
   } else {
     const h = await Lock.promptSetItemLock(note.title || 'this note');
     if (!h) return;
-    note.lockHash = h;
+    Object.assign(note, h);
     Lock.markUnlocked(note.id);
     changed({ hist: false });
     UI.toast('Note locked with padlock');
@@ -755,7 +759,7 @@ function detailsSheet() {
       <div><span>Drawings &amp; stickers</span><b>${totalStrokes} stroke${totalStrokes === 1 ? '' : 's'} · ${totalStickers} sticker${totalStickers === 1 ? '' : 's'}</b></div>
       <div><span>Group / Notebook</span><b>${folder ? esc(folder.name) : 'Loose note'}</b></div>
       <div><span>Linked calendar date</span><b>${note.date ? esc(fmtShort(note.date)) : 'Not linked'}</b></div>
-      <div><span>Padlock</span><b>${Lock.isItemLocked(note) ? 'Locked with PIN' : 'Unlocked'}</b></div>
+      <div><span>Padlock</span><b>${Lock.isItemLocked(note) ? 'Locked' : 'Unlocked'}</b></div>
     </div>`,
   });
 }
@@ -1056,6 +1060,7 @@ function renderBg() {
   E.root.dataset.ui = def.ui;
   E.world.style.background = def.page || '';
   E.world.classList.toggle('paper', !!def.page);
+  E.root.classList.toggle('on-pixel', !!def.pixel);
   E.page.style.setProperty('--ink', def.ink);
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.content = def.ui === 'light' ? '#efe6d6' : '#0b0a09';
@@ -1875,7 +1880,7 @@ function onKey(e) {
 }
 
 /* ====================================================================== */
-/* Two-Page Note Theme Sheet (Page 1: Standard · Page 2: PixelCore ✨+Photo)*/
+/* Two-Page Note Theme Sheet (Page 1: Standard · Page 2: Pixel ✨+Photo)*/
 /* ====================================================================== */
 
 function setBg(bg) {
@@ -1895,7 +1900,7 @@ function bgSheet() {
     cls: 'tall',
     html: `<div class="seg" id="bgTabs">
         <button data-bgtab="standard" class="${page === 'standard' ? 'on' : ''}">Standard</button>
-        <button data-bgtab="pixel" class="${page === 'pixel' ? 'on' : ''}">PixelCore ✨${Monetize.hasPaywall() ? ' 🔒' : ''}</button>
+        <button data-bgtab="pixel" class="${page === 'pixel' ? 'on' : ''}">Pixel ✨${Monetize.hasPaywall() ? ' 🔒' : ''}</button>
       </div>
       <div id="bgPaneRoot"></div>`,
   });
@@ -1918,12 +1923,12 @@ function bgSheet() {
         paintBg(p, { id: p.dataset.prev }, { still: true, withPage: true });
       }
     } else {
-      // Page 2: PixelCore lit animated themes + Custom Image Import (both behind Pro paywall in Store build)
+      // Page 2: Pixel lit animated themes + Custom Image Import (both behind Pro paywall in Store build)
+      const curPx = bgById(activeBg.id).id;   // notes from older versions map to a new wallpaper
       const tiles = PIXEL_BGS.map(b => {
-        const thumb = renderPixelThumb(b.id);
-        return `<button class="bg-tile${activeBg.id === b.id ? ' on' : ''}${locked ? ' is-locked' : ''}" data-bg="${b.id}" data-pro="1">
+        return `<button class="bg-tile${curPx === b.id ? ' on' : ''}${locked ? ' is-locked' : ''}" data-bg="${b.id}" data-pro="1">
           <span class="bg-prev bg-prev-px">
-            ${thumb ? `<img class="px-img" src="${thumb}" alt="">` : ''}
+            ${pixelThumbHtml(b.id)}
             ${locked ? `<i class="pro-lock-chip">${ic('lock')}</i>` : '<i class="px-badge">LIVE</i>'}
           </span>
           <small>${esc(b.name)}</small>
@@ -1931,8 +1936,8 @@ function bgSheet() {
       }).join('');
 
       root.innerHTML = `
-        <p class="sheet-hint">Detailed PixelCore 2D-lit pixel worlds with rustling leaves, flower fields &amp; subtle animation — plus custom image import.</p>
-        ${locked ? `<button class="pro-banner" id="bgProBanner"><span>✨ <b>Unlock PixelCore &amp; Custom Photos</b><small>One-time Google Play Pro unlock · No account needed</small></span>${ic('lock')}</button>` : ''}
+        <p class="sheet-hint">Hand-made pixel worlds that quietly move behind your note, or use your own photo.</p>
+        ${locked ? `<button class="pro-banner" id="bgProBanner"><span>✨ <b>Unlock Pixel &amp; Custom Photos</b><small>One-time Google Play Pro unlock · No account needed</small></span>${ic('lock')}</button>` : ''}
         <div class="bg-grid" style="margin-top:10px">
           <button class="bg-tile photo${activeBg.id === 'photo' ? ' on' : ''}${locked ? ' is-locked' : ''}" data-bg="photo" data-pro="1">
             <span class="bg-prev" data-prev="photo">${ic('image')}${locked ? `<i class="pro-lock-chip">${ic('lock')}</i>` : ''}</span>
@@ -1961,14 +1966,14 @@ function bgSheet() {
     const tab = e.target.closest('[data-bgtab]');
     if (tab) { page = tab.dataset.bgtab; render(); return; }
     if (e.target.closest('#bgProBanner')) {
-      Monetize.openPaywallSheet('PixelCore Themes & Custom Image Import', () => render());
+      Monetize.openPaywallSheet('Pixel Themes & Custom Image Import', () => render());
       return;
     }
     const b = e.target.closest('[data-bg]');
     if (!b) return;
     const id = b.dataset.bg;
     if (b.dataset.pro === '1' && Monetize.hasPaywall()) {
-      const label = id === 'photo' ? 'Custom Image Backgrounds' : 'PixelCore Animated Themes';
+      const label = id === 'photo' ? 'Custom Image Backgrounds' : 'Live Pixel Themes';
       Monetize.openPaywallSheet(label, () => {
         render();
         if (id === 'photo') E.bgIn.click();
@@ -2055,7 +2060,7 @@ function moreSheet() {
     html: `<div class="menu">
       <button data-m="details">${ic('file')}<span>Note details (word count &amp; dates)</span></button>
       <button data-m="drawer">${ic('sliders')}<span>Desk drawer &amp; simple mode (${dwCfg.simpleMode ? 'Simple' : 'Drawer'})</span></button>
-      <button data-m="lock">${ic(locked ? 'unlock' : 'lock')}<span>${locked ? 'Remove padlock' : 'Lock note with numeric PIN'}</span></button>
+      <button data-m="lock">${ic(locked ? 'unlock' : 'lock')}<span>${locked ? 'Remove padlock' : 'Lock with a padlock'}</span></button>
       <button data-m="addPage">${ic('pagePlus')}<span>Add extra page (${pages.length} page${pages.length > 1 ? 's' : ''})</span></button>
       <button data-m="folder">${ic('folder')}<span>${folder ? `Group: ${esc(folder.name)}` : 'Move to group / notebook'}</span></button>
       <button data-m="pin">${ic('pin')}<span>${note.pinned ? 'Unpin note' : 'Pin note to top'}</span></button>
@@ -2080,7 +2085,7 @@ function moreSheet() {
     if (m === 'dup') {
       commitTextNow();
       const base = buildSavedNote();
-      const copy = { ...base, id: uid(), title: base.title ? `${base.title} (copy)` : '', created: Date.now(), updated: Date.now(), pinned: false, lockHash: null };
+      const copy = { ...base, id: uid(), title: base.title ? `${base.title} (copy)` : '', created: Date.now(), updated: Date.now(), pinned: false, ...Lock.NO_LOCK };
       if (copy.pages) copy.pages = copy.pages.map((p, i) => ({ ...p, id: uid(), title: i === 0 ? copy.title : p.title }));
       await Store.saveNote(copy);
       api.openNote(copy.id);

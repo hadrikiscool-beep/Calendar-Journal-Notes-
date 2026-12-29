@@ -150,7 +150,7 @@ export function openSyncSheet(onDataChanged) {
           </div>
         </div>
         <div class="sync-actions">
-          <button class="btn ghost" id="secUniBtn">${ic('lock')} ${Lock.hasUniversalPin() ? 'Change universal PIN' : 'Set universal PIN'}</button>
+          <button class="btn ghost" id="secUniBtn">${ic('lock')} ${Lock.hasUniversalPin() ? 'Change universal password' : 'Set universal password'}</button>
           <button class="btn ghost" id="secRelockBtn">Re-lock all</button>
         </div>
       </div>
@@ -161,7 +161,7 @@ export function openSyncSheet(onDataChanged) {
           <span class="sync-ic">${ic('sparkles')}</span>
           <div>
             <b>Cozy Notes Pro</b>
-            <small>${Monetize.isProUnlocked() ? 'Unlocked — PixelCore animated themes, custom photos &amp; ad-free menu active.' : 'Unlock PixelCore animated themes, custom photo backgrounds &amp; remove menu ads.'}</small>
+            <small>${Monetize.isProUnlocked() ? 'Unlocked — live pixel themes, custom photos &amp; ad-free menu active.' : 'Unlock live pixel themes, custom photo backgrounds &amp; remove menu ads.'}</small>
           </div>
         </div>
         ${Monetize.isProUnlocked() ? '' : `<div class="sync-actions"><button class="btn primary" id="syncProBtn">${ic('sparkles')} View Pro</button></div>`}
@@ -181,7 +181,7 @@ export function openSyncSheet(onDataChanged) {
       : 'Save every note, page, drawing, folder & photo into a portable .json file on your device.';
     secStatus.textContent = Lock.hasUniversalPin()
       ? 'Universal recovery password is set. Use it to unlock & reset any forgotten padlock.'
-      : 'Set a universal numeric password so you can recover any locked note or group if you forget its PIN.';
+      : 'Set a universal numeric password so you can recover any locked note or group if you forget its numbers.';
   };
   drawStatus();
 

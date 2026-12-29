@@ -6,6 +6,7 @@ It is a plain HTML/CSS/JS web app with no build step and no server. Everything i
 ## Features
 
 - **Cozy backgrounds:** animated scenes (starry night, Saturn, rainy window, candlelight, fireflies, snowy cabin, sakura, dusk, ocean, cocoa), paper and grid pages, plain colours, or your own photo.
+- **Live pixel wallpapers:** 18 moving pixel-art scenes for notes and for the menu, such as Midnight City, Northern Lights, Coral Reef and Snowy Night.
 - **Draw on the same note you type on:** tap the pen to switch the page into drawing mode.
   - Pinch with two fingers to **zoom and rotate** the page freely. Rotation snaps to straight angles, and the HUD has a lock button.
   - **Brush size follows the zoom.** The size you pick is the size on screen, so zooming in gives a finer line on the page.
@@ -107,6 +108,8 @@ The app can only see its own hidden folder in your Drive, not your other files.
 | `js/ink.js` | Vector stroke rendering, erasers, view transforms |
 | `js/store.js`, `js/db.js` | Data model and IndexedDB storage |
 | `js/backgrounds.js`, `js/stickers.js`, `js/fonts.js` | Backgrounds, sticker art, fonts and colours |
+| `js/pixel/` | Live pixel wallpapers: `list.js` (names, colours), `scenes-a.js` / `scenes-b.js` (the art), `pix.js` (drawing), `host.js` + `worker.js` (runs them off the main thread) |
+| `icons/pixel/` | Wallpaper thumbnails. After changing a scene, run `node scripts/make-pixel-thumbs.mjs` |
 | `js/sync.js`, `js/config.js` | Google Drive sync, backup files, merge logic; your Google client ID |
 | `js/ui.js`, `js/util.js`, `js/calgrid.js` | Sheets, sliders, helpers, month grid |
 | `fonts/` | Self-hosted Google Fonts (SIL Open Font License / Apache 2.0) |

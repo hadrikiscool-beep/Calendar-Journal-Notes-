@@ -10,6 +10,12 @@ const sigs = new Map();      // note id -> content signature, so unchanged saves
 export const mtOf = x => (x && (x.mt || x.updated || x.created)) || 0;
 const sigOf = n => JSON.stringify({ ...n, mt: 0 });
 
+// Call before editing a note in place, so a save can tell whether anything really changed.
+export function keepSig(id) {
+  const n = noteById(id);
+  if (n && !sigs.has(id)) sigs.set(id, sigOf(n));
+}
+
 export async function init() {
   requestPersist();
   const [notes, cals, folders, kv] = await Promise.all([db.all('notes'), db.all('calendars'), db.all('folders'), db.all('kv')]);
@@ -17,10 +23,8 @@ export async function init() {
   S.calendars = (cals || []).sort((a, b) => a.order - b.order);
   S.folders = (folders || []).sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
   S.kv = Object.fromEntries((kv || []).map(r => [r.id, r.v]));
-  for (const n of S.notes) sigs.set(n.id, sigOf(n));
   if (!S.calendars.length) await seed();
   pruneDeleted();
-  gcBlobs();
 }
 
 export const getKv = (k, d) => (k in S.kv ? S.kv[k] : d);
@@ -85,6 +89,7 @@ export async function saveNote(n, { remote = false } = {}) {
   const i = S.notes.findIndex(x => x.id === n.id);
   const prev = i >= 0 ? S.notes[i] : null;
   if (!remote) {
+    if (prev && prev !== n) keepSig(n.id);
     const sig = sigOf(copy);
     copy.mt = prev && sigs.get(n.id) === sig ? mtOf(prev) : Date.now();
   }
@@ -153,8 +158,10 @@ function pruneDeleted() {
 }
 
 /* ---------- blobs (photos) ---------- */
+const added = new Set();     // photos saved since start-up: their note may not be saved yet
 export async function putBlob(blob) {
   const id = 'b' + uid();
+  added.add(id);
   await db.put('blobs', { id, blob });
   urls.set(id, URL.createObjectURL(blob));
   return id;
@@ -170,7 +177,7 @@ export async function blobUrl(id) {
 }
 export const blobUrlSync = id => urls.get(id) || '';
 export const getBlob = async id => { const r = await db.get('blobs', id).catch(() => null); return r ? r.blob : null; };
-export async function putBlobAs(id, blob) { await db.put('blobs', { id, blob }); }
+export async function putBlobAs(id, blob) { added.add(id); await db.put('blobs', { id, blob }); }
 export const blobKeys = () => db.keys('blobs').catch(() => []);
 export const allBlobIds = () => [...new Set(S.notes.flatMap(blobIdsOf))];
 export function blobIdsOf(n) {
@@ -185,11 +192,13 @@ export function blobIdsOf(n) {
 }
 export const preloadBlobs = n => Promise.all(blobIdsOf(n).map(blobUrl));
 
+// Drop photos no note uses any more. Runs once, when the app has gone quiet after opening.
 export async function gcBlobs() {
   try {
-    const used = new Set(S.notes.flatMap(blobIdsOf));
     const keys = await db.keys('blobs');
-    for (const k of keys) if (!used.has(k)) await db.del('blobs', k);
+    if (!keys.length) return;
+    const used = new Set(S.notes.flatMap(blobIdsOf));
+    for (const k of keys) if (!used.has(k) && !added.has(k)) await db.del('blobs', k);
   } catch { /* ignore */ }
 }
 
@@ -234,7 +243,7 @@ async function seed() {
 <div>• Drag the <b>Undo / Redo / Save oval</b> anywhere on the screen.</div>
 <div>• Tap <b>+ Page</b> to add extra pages inside any note.</div>
 <div>• Group notes into customizable <b>Notebooks &amp; Folders</b> with custom emblems and optional <b>numeric padlocks</b>.</div>
-<div>• Try Page 2 in Themes for <b>PixelCore</b> lit animated worlds.</div>`,
+<div>• Try Page 2 in Themes for <b>live pixel wallpapers</b>.</div>`,
     strokes: [
       { id: uid(), t: 'pen', c: '#d96b8a', w: 4, pz: false, p: heart },
       { id: uid(), t: 'marker', c: '#d49a1a', w: 3, pz: false, p: wave },
