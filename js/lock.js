@@ -1,9 +1,10 @@
-// Numeric padlock security for Notes and Groups/Folders + Universal Recovery PIN.
+// Number padlock security for Notes and Groups/Folders + Universal Recovery PIN.
 // PINs are hashed with SHA-256 before storage; unlocked items stay open for the current session.
 
-import { $, $$, esc, ic } from './util.js';
+import { ic } from './util.js';
 import * as Store from './store.js';
 import * as UI from './ui.js';
+import { padlockSvg, lockStyleOf, mountDials, stylePicker } from './padlock.js';
 
 const unlocked = new Set(); // session-unlocked note/folder IDs
 
@@ -50,167 +51,105 @@ export const lockItemSession = id => { unlocked.delete(id); };
 export const lockAll = () => { unlocked.clear(); };
 export const isEffectivelyLocked = item => isItemLocked(item) && !isUnlocked(item.id);
 
-/* ====================================================================== */
-/* Illustrated Brass Padlock SVG                                          */
-/* ====================================================================== */
-
-export function padlockSvg(open = false, cls = 'padlock-art') {
-  return `<svg class="${cls}${open ? ' is-open' : ''}" viewBox="0 0 80 92" aria-hidden="true">
-    <g class="pl-shackle">
-      <path d="M24 42V26a16 16 0 0132 0v16" fill="none" stroke="#c8ced8" stroke-width="7.5" stroke-linecap="round"/>
-      <path d="M24 42V26a16 16 0 0132 0v16" fill="none" stroke="#eef2f7" stroke-width="2.5" stroke-linecap="round" opacity=".65"/>
-    </g>
-    <rect x="12" y="38" width="56" height="46" rx="12" fill="url(#plGrad)" stroke="#8c6724" stroke-width="2"/>
-    <defs>
-      <linearGradient id="plGrad" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0%" stop-color="#f3d47c"/>
-        <stop offset="52%" stop-color="#d4a442"/>
-        <stop offset="100%" stop-color="#9e7222"/>
-      </linearGradient>
-    </defs>
-    <rect x="17" y="43" width="46" height="36" rx="8" fill="none" stroke="#fff6d4" stroke-opacity=".35" stroke-width="1.4"/>
-    <circle cx="40" cy="57" r="5.5" fill="#3a2810"/>
-    <path d="M37.5 60h5l1.2 11h-7.4z" fill="#3a2810"/>
-  </svg>`;
-}
+// What a note or group stores about its padlock. Spread one of these over the item to save it.
+export const NO_LOCK = { lockHash: null, lockLen: null, lockStyle: null };
+export const lockArt = (item, cls) => padlockSvg(false, cls, item && item.lockStyle);
 
 /* ====================================================================== */
-/* Interactive Numeric Padlock Modal                                      */
+/* The padlock sheet: swipe the dials to set or enter the numbers         */
 /* ====================================================================== */
 
-function openPinPad({ title, subtitle, confirm = false, allowUniversal = false, minLen = 4, maxLen = 6, onSubmit }) {
+const MIN = 4, MAX = 6;
+
+// len: how many numbers this lock has, or null when unknown (locks made before dials), which shows - / +.
+function openPadlock({ title, subtitle, style = 'brass', len = null, setting = false, pickStyle = false, allowUniversal = false, onSubmit }) {
   return new Promise(resolve => {
-    let val = '';
-    let firstVal = '';
-    let stage = 'enter'; // 'enter' | 'confirm' | 'universal'
-    let settled = false;
+    let look = lockStyleOf(style), stage = 'enter';   // 'enter' | 'confirm' | 'universal'
+    let first = '', busy = false, settled = false, touched = false;
+    const uniLen = Store.getKv('universalPinLen', null);
 
     const s = UI.openSheet({
-      title: '',
       cls: 'padlock-sheet',
       html: `<div class="pl-wrap">
-        <div class="pl-icon-box" id="plIconBox">${padlockSvg(false)}</div>
-        <h2 class="pl-title" id="plTitle">${esc(title)}</h2>
-        <p class="pl-sub" id="plSub">${esc(subtitle || '')}</p>
-        <div class="pl-dots" id="plDots"></div>
-        <div class="pl-err" id="plErr"></div>
-        <div class="pl-pad" id="plPad">
-          ${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => `<button type="button" data-k="${n}">${n}</button>`).join('')}
-          <button type="button" class="pl-aux" data-k="clear">Clear</button>
-          <button type="button" data-k="0">0</button>
-          <button type="button" class="pl-aux" data-k="back">⌫</button>
-        </div>
+        <h2 class="pl-title"></h2>
+        <p class="pl-sub"></p>
+        <div class="pl-lock"><div class="pl-art"></div><div class="pl-dials"></div></div>
+        <div class="pl-err" role="alert"></div>
+        <div class="pl-len"><button type="button" class="icon-btn" data-len="-1" aria-label="Fewer numbers">${ic('minus')}</button><span></span><button type="button" class="icon-btn" data-len="1" aria-label="More numbers">${ic('plus')}</button></div>
+        ${pickStyle ? '<div class="pl-pick"></div>' : ''}
         <div class="pl-foot">
-          <button type="button" class="btn primary pl-ok" id="plOk" disabled>Unlock</button>
-          ${allowUniversal ? '<button type="button" class="link pl-forgot" id="plForgot">Forgot PIN? Use Universal Password</button>' : ''}
+          <button type="button" class="btn primary pl-ok"></button>
+          ${allowUniversal ? '<button type="button" class="link pl-forgot"></button>' : ''}
         </div>
       </div>`,
       onClose: () => { if (!settled) { settled = true; resolve(null); } },
     });
+    const q = c => s.body.querySelector(c);
+    const lockEl = q('.pl-lock'), errEl = q('.pl-err'), okBtn = q('.pl-ok'), lenEl = q('.pl-len'), forgot = q('.pl-forgot');
 
-    const titleEl = s.body.querySelector('#plTitle');
-    const subEl = s.body.querySelector('#plSub');
-    const dotsEl = s.body.querySelector('#plDots');
-    const errEl = s.body.querySelector('#plErr');
-    const okBtn = s.body.querySelector('#plOk');
-    const iconBox = s.body.querySelector('#plIconBox');
-    const forgotBtn = s.body.querySelector('#plForgot');
+    const dials = mountDials(q('.pl-dials'), len || MIN, () => {
+      if (busy) return;
+      touched = true; errEl.textContent = ''; okBtn.disabled = false;
+    });
 
-    const updateUI = () => {
-      const shownSlots = Math.max(minLen, val.length);
-      dotsEl.innerHTML = Array.from({ length: Math.min(maxLen, shownSlots) }, (_, i) =>
-        `<i class="${i < val.length ? 'filled' : ''}"></i>`
-      ).join('');
-      okBtn.disabled = val.length < minLen;
-      if (stage === 'confirm') {
-        titleEl.textContent = 'Confirm PIN';
-        subEl.textContent = 'Enter the same numbers again';
-        okBtn.textContent = 'Save Lock';
-      } else if (stage === 'universal') {
-        titleEl.textContent = 'Universal Recovery PIN';
-        subEl.textContent = 'Enter your universal numeric password to unlock & reset';
-        okBtn.textContent = 'Recover';
-      } else {
-        titleEl.textContent = title;
-        subEl.textContent = subtitle || '';
-        okBtn.textContent = confirm ? 'Next' : 'Unlock';
-      }
+    const drawLock = (open = false) => {
+      lockEl.dataset.style = look;
+      q('.pl-art').innerHTML = padlockSvg(open, 'padlock-art', look, true);
     };
-
-    const shake = msg => {
+    const drawText = () => {
+      const n = dials.count();
+      const [t, sub, ok] = stage === 'confirm' ? ['Same numbers again', 'Dial them once more to be sure', 'Save lock']
+        : stage === 'universal' ? ['Universal password', 'Dial your universal numbers to open and reset this lock', 'Recover']
+          : [title, subtitle, setting ? 'Next' : 'Unlock'];
+      q('.pl-title').textContent = t; q('.pl-sub').textContent = sub; okBtn.textContent = ok;
+      const known = stage === 'universal' ? uniLen : len;
+      lenEl.hidden = stage === 'confirm' || (!setting && !!known);
+      lenEl.querySelector('span').textContent = `${n} numbers`;
+      lenEl.querySelector('[data-len="-1"]').disabled = n <= MIN;
+      lenEl.querySelector('[data-len="1"]').disabled = n >= MAX;
+      const pick = q('.pl-pick'); if (pick) pick.hidden = stage === 'confirm';
+      okBtn.disabled = setting && !touched;   // 0000 only if someone really dials it
+      if (forgot) forgot.textContent = stage === 'universal' ? 'Back to this padlock' : 'Forgot the numbers? Use universal password';
+    };
+    const go = (next, count = dials.count()) => {
+      stage = next; errEl.textContent = '';
+      if (count !== dials.count()) dials.set(count); else { dials.reset(); }
+      touched = false; drawText();
+    };
+    const wrong = msg => {
       errEl.textContent = msg;
-      iconBox.classList.remove('shake');
-      void iconBox.offsetWidth;
-      iconBox.classList.add('shake');
-      val = '';
-      updateUI();
+      lockEl.classList.remove('shake'); void lockEl.offsetWidth; lockEl.classList.add('shake');
     };
-
-    const finishSuccess = async result => {
-      iconBox.innerHTML = padlockSvg(true);
-      await new Promise(r => setTimeout(r, 300));
+    const succeed = async result => {
+      q('.padlock-art').classList.add('is-open');
+      await new Promise(r => setTimeout(r, 420));
       settled = true;
       await s.close();
       resolve(result);
     };
 
     const submit = async () => {
-      if (val.length < minLen) return;
-      errEl.textContent = '';
-      if (confirm && stage === 'enter') {
-        firstVal = val;
-        val = '';
-        stage = 'confirm';
-        updateUI();
-        return;
-      }
-      if (confirm && stage === 'confirm') {
-        if (val !== firstVal) {
-          stage = 'enter';
-          firstVal = '';
-          shake('PINs did not match. Try again.');
-          return;
-        }
-        const ok = await onSubmit(val, 'set');
-        if (ok) await finishSuccess({ pin: val, mode: 'set' });
-        else shake('Could not save PIN.');
-        return;
-      }
-      const res = await onSubmit(val, stage);
-      if (res === true || (res && res.ok)) {
-        await finishSuccess(typeof res === 'object' ? res : { ok: true, mode: stage });
-      } else {
-        shake((res && res.msg) || (stage === 'universal' ? 'Incorrect universal password.' : 'Wrong padlock numbers.'));
-      }
+      if (busy || okBtn.disabled) return;
+      const val = dials.value();
+      if (setting && stage === 'enter') { first = val; go('confirm'); okBtn.disabled = false; return; }
+      if (setting && val !== first) { go('enter'); wrong('Those were different. Start again.'); return; }
+      busy = true;
+      const res = await onSubmit(val, setting ? 'set' : stage);
+      if (res) { await succeed({ ...(res === true ? {} : res), pin: val, len: val.length, style: look }); return; }
+      busy = false;
+      wrong(stage === 'universal' ? 'That isn’t your universal password.' : 'It won’t budge. Wrong numbers.');
     };
 
-    s.body.querySelector('#plPad').addEventListener('click', e => {
-      const b = e.target.closest('[data-k]');
-      if (!b) return;
-      errEl.textContent = '';
-      const k = b.dataset.k;
-      if (k === 'clear') val = '';
-      else if (k === 'back') val = val.slice(0, -1);
-      else if (val.length < maxLen) val += k;
-      updateUI();
-    });
-
     okBtn.addEventListener('click', submit);
-    if (forgotBtn) {
-      forgotBtn.addEventListener('click', () => {
-        if (!hasUniversalPin()) {
-          errEl.textContent = 'No universal recovery PIN was set yet.';
-          return;
-        }
-        stage = stage === 'universal' ? 'enter' : 'universal';
-        val = '';
-        errEl.textContent = '';
-        forgotBtn.textContent = stage === 'universal' ? 'Back to padlock PIN' : 'Forgot PIN? Use Universal Password';
-        updateUI();
-      });
-    }
+    lenEl.addEventListener('click', e => {
+      const b = e.target.closest('[data-len]');
+      if (b) { dials.set(Math.max(MIN, Math.min(MAX, dials.count() + +b.dataset.len))); errEl.textContent = ''; touched = false; drawText(); }
+    });
+    if (pickStyle) stylePicker(q('.pl-pick'), look, id => { look = id; drawLock(); });
+    if (forgot) forgot.addEventListener('click', () => { if (stage === 'universal') go('enter', len || MIN); else go('universal', uniLen || MIN); });
 
-    updateUI();
+    drawLock(); drawText();
+    requestAnimationFrame(dials.redraw);
   });
 }
 
@@ -219,12 +158,14 @@ function openPinPad({ title, subtitle, confirm = false, allowUniversal = false, 
 /* ====================================================================== */
 
 export async function promptUniversalPinSetup() {
-  const res = await openPinPad({
-    title: 'Set Universal Password',
-    subtitle: '4–6 digits used to recover any locked note or group if you forget its padlock PIN.',
-    confirm: true,
+  const res = await openPadlock({
+    title: 'Set universal password',
+    subtitle: 'Swipe the dials. These numbers open any lock you forget.',
+    style: 'steel',
+    setting: true,
     onSubmit: async pin => {
       await setUniversalPin(pin);
+      await Store.setKv('universalPinLen', pin.length);
       return true;
     },
   });
@@ -233,8 +174,8 @@ export async function promptUniversalPinSetup() {
 }
 
 // Guide user to set Universal PIN first if they don't have one, then set item's padlock PIN.
-// Returns the hashed PIN string, or null if cancelled.
-export async function promptSetItemLock(label = 'this note') {
+// Returns the padlock fields to save on the item, or null if cancelled.
+export async function promptSetItemLock(label = 'this note', style = Store.getKv('lastLockStyle', 'brass')) {
   if (!hasUniversalPin()) {
     const want = await UI.confirmDialog('Set a Universal Password first?', {
       detail: 'Recommended: if you ever forget a note’s padlock numbers, your universal numeric password lets you unlock and reset it.',
@@ -244,53 +185,67 @@ export async function promptSetItemLock(label = 'this note') {
     });
     if (want) await promptUniversalPinSetup();
   }
-  let createdHash = null;
-  const res = await openPinPad({
+  const res = await openPadlock({
     title: `Lock ${label}`,
-    subtitle: 'Choose 4–6 numbers for this padlock',
-    confirm: true,
-    onSubmit: async pin => {
-      createdHash = await hashPin(pin, 'item');
-      return true;
-    },
+    subtitle: 'Swipe the dials to choose your numbers',
+    style, setting: true, pickStyle: true,
+    onSubmit: async pin => ({ hash: await hashPin(pin, 'item') }),
   });
-  return res ? createdHash : null;
+  if (!res) return null;
+  Store.setKv('lastLockStyle', res.style);
+  return { lockHash: res.hash, lockLen: res.len, lockStyle: res.style };
+}
+
+// Change how an existing padlock looks. Returns the style id, or null if nothing was picked.
+export function promptLockStyle(item) {
+  return new Promise(resolve => {
+    let look = lockStyleOf(item.lockStyle), saved = null;
+    const s = UI.openSheet({
+      title: 'Padlock style',
+      cls: 'padlock-sheet',
+      html: '<div class="pl-wrap"><div class="pl-lock"><div class="pl-art"></div></div><div class="pl-pick"></div><div class="pl-foot"><button type="button" class="btn primary pl-ok">Use this padlock</button></div></div>',
+      onClose: () => resolve(saved),
+    });
+    const draw = () => { s.body.querySelector('.pl-art').innerHTML = padlockSvg(false, 'padlock-art', look); };
+    stylePicker(s.body.querySelector('.pl-pick'), look, id => { look = id; draw(); });
+    s.body.querySelector('.pl-ok').addEventListener('click', () => { saved = look; s.close(); });
+    draw();
+  });
 }
 
 // Prompt user to unlock a locked note or group.
 // If unlocked via Universal Password, offers to reset/remove the padlock right away.
-// Returns { unlocked: true, resetHash?: string|null } or null if cancelled.
+// Returns { unlocked: true, patch? } or null if cancelled. patch holds padlock fields to save on the item.
 export async function promptUnlockItem(item, label = 'note') {
   if (!isItemLocked(item) || isUnlocked(item.id)) return { unlocked: true };
-  const res = await openPinPad({
+  const res = await openPadlock({
     title: `Unlock ${item.name || item.title || label}`,
-    subtitle: 'Enter the padlock numbers to open',
+    subtitle: 'Swipe the dials to the right numbers',
+    style: item.lockStyle,
+    len: item.lockLen || null,
     allowUniversal: hasUniversalPin(),
     onSubmit: async (pin, stage) => {
-      if (stage === 'universal') {
-        const ok = await verifyUniversalPin(pin);
-        return ok ? { ok: true, recovered: true } : { ok: false, msg: 'Incorrect universal password.' };
-      }
-      const h = await hashPin(pin, 'item');
-      return h === item.lockHash ? { ok: true, recovered: false } : { ok: false, msg: 'Wrong padlock numbers.' };
+      if (stage === 'universal') return (await verifyUniversalPin(pin)) && { recovered: true };
+      return (await hashPin(pin, 'item')) === item.lockHash;
     },
   });
-  if (!res || !res.ok) return null;
+  if (!res) return null;
   markUnlocked(item.id);
-  if (res.recovered) {
-    const reset = await UI.confirmDialog('Unlocked with Universal Password', {
-      detail: 'Would you like to set a new padlock PIN or remove the lock?',
-      ok: 'Set new PIN',
-      cancel: 'Remove lock',
-      danger: false,
-    });
-    if (reset) {
-      const newHash = await promptSetItemLock(label);
-      return { unlocked: true, resetHash: newHash || null };
-    }
-    return { unlocked: true, resetHash: null };
+  if (!res.recovered) {
+    // Locks made before dials didn't record how many numbers they have. Now we know.
+    return item.lockLen ? { unlocked: true } : { unlocked: true, patch: { lockLen: res.len } };
   }
-  return { unlocked: true };
+  Store.setKv('universalPinLen', res.len);
+  const reset = await UI.confirmDialog('Unlocked with Universal Password', {
+    detail: 'Would you like to set new numbers or remove the lock?',
+    ok: 'Set new numbers',
+    cancel: 'Remove lock',
+    danger: false,
+  });
+  if (!reset) return { unlocked: true, patch: NO_LOCK };
+  const fresh = await promptSetItemLock(label, lockStyleOf(item.lockStyle));
+  await UI.idle();
+  return fresh ? { unlocked: true, patch: fresh } : { unlocked: true };   // backed out: the old lock stays
 }
 
 export function openSecuritySheet() {

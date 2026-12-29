@@ -1,12 +1,12 @@
 // Offline support.
 // Online: every file comes fresh from the network (and the copy is kept for later), so an
 // update can never mix old and new files. Offline: files come from the kept copies.
-const VERSION = 'cozy-notes-v6';
+const VERSION = 'cozy-notes-v7';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css', 'fonts/fonts.css',
   'js/app.js', 'js/editor.js', 'js/ink.js', 'js/backgrounds.js', 'js/stickers.js', 'js/fonts.js',
   'js/ui.js', 'js/store.js', 'js/db.js', 'js/util.js', 'js/calgrid.js', 'js/sync.js', 'js/config.js',
-  'js/native.js', 'js/themes.js', 'js/drawer.js', 'js/emblems.js', 'js/lock.js', 'js/flavor.js',
+  'js/native.js', 'js/themes.js', 'js/drawer.js', 'js/emblems.js', 'js/lock.js', 'js/padlock.js', 'js/flavor.js',
   'js/monetize.js',
   'js/pixel/list.js', 'js/pixel/host.js', 'js/pixel/worker.js', 'js/pixel/runner.js', 'js/pixel/pix.js',
   'js/pixel/scenes-a.js', 'js/pixel/scenes-b.js',

@@ -493,7 +493,7 @@ function applyDrawerConfigToUI() {
   if (cfg.simpleMode) setDrawerOpen(false);
   updateMeta();
   updateColorDot();
-  requestAnimationFrame(clampOrbToViewport);
+  requestAnimationFrame(() => clampOrbToViewport());
 }
 
 function setDrawerOpen(open) {
@@ -597,9 +597,9 @@ function applyOrbPos() {
 
 // Clamps against fullViewportH (NOT the shrunk keyboard height!) so when the user puts
 // the oval near the bottom, the on-screen keyboard naturally covers it instead of pushing it up.
-function clampOrbToViewport() {
+function clampOrbToViewport(size) {
   if (!E.actionOrb || !orbPos) return;
-  const r = E.actionOrb.getBoundingClientRect();
+  const r = size && size.h ? { width: size.w, height: size.h } : E.actionOrb.getBoundingClientRect();
   const w = r.width || 62, h = r.height || 176;
   const pad = 8;
   const maxH = Math.max(fullViewportH, innerHeight);
@@ -609,36 +609,39 @@ function clampOrbToViewport() {
 }
 
 function bindActionOval() {
-  const orb = E.actionOrb;
-  let dragging = false, moved = false, pid = null, sx = 0, sy = 0, ox = 0, oy = 0;
+  const orb = E.actionOrb, core = E.orbCore;
+  let drag = null;
 
   orb.addEventListener('pointerdown', e => {
-    dragging = true;
-    moved = false;
-    pid = e.pointerId;
-    sx = e.clientX; sy = e.clientY;
+    if (drag) return;
     const r = orb.getBoundingClientRect();
-    ox = r.left; oy = r.top;
-    orb.classList.add('grabbing');
+    // Opened out on a small screen it can be taller than fits: then the grip moves it and the rest scrolls.
+    const scrolls = core.scrollHeight > core.clientHeight + 4 && !e.target.closest('.oval-grip');
+    drag = { id: e.pointerId, sx: e.clientX, sy: e.clientY, ox: r.left, oy: r.top, w: r.width, h: r.height, top: core.scrollTop, scrolls, moved: false };
   });
 
   addEventListener('pointermove', e => {
-    if (!dragging || e.pointerId !== pid) return;
-    const dx = e.clientX - sx, dy = e.clientY - sy;
-    if (!moved && Math.hypot(dx, dy) > 7) moved = true;
-    if (!moved) return;
-    orbPos = { x: ox + dx, y: oy + dy };
-    clampOrbToViewport();
+    if (!drag || e.pointerId !== drag.id) return;
+    const dx = e.clientX - drag.sx, dy = e.clientY - drag.sy;
+    if (!drag.moved) {
+      if (Math.hypot(dx, dy) < 7) return;
+      drag.moved = true;
+      if (Math.abs(dx) > Math.abs(dy) * 1.4) drag.scrolls = false;   // sideways always means "move it"
+      if (!drag.scrolls) orb.classList.add('grabbing');
+    }
+    if (drag.scrolls) { core.scrollTop = drag.top - dy; return; }
+    orbPos = { x: drag.ox + dx, y: drag.oy + dy };
+    clampOrbToViewport(drag);
   });
 
   const end = e => {
-    if (!dragging || e.pointerId !== pid) return;
-    dragging = false;
+    if (!drag || e.pointerId !== drag.id) return;
     orb.classList.remove('grabbing');
-    if (moved && orbPos) {
-      Store.setKv('actionOvalPos', orbPos);
+    if (drag.moved) {
+      if (!drag.scrolls) Store.setKv('actionOvalPos', orbPos);
       orb._justDragged = performance.now();
     }
+    drag = null;
   };
   addEventListener('pointerup', end);
   addEventListener('pointercancel', end);
@@ -665,13 +668,13 @@ async function toggleNoteLock() {
   if (Lock.isItemLocked(note)) {
     const res = await Lock.promptUnlockItem(note, 'note');
     if (!res || !res.unlocked) return;
-    note.lockHash = null;
+    Object.assign(note, Lock.NO_LOCK);
     changed({ hist: false });
     UI.toast('Padlock removed from note');
   } else {
     const h = await Lock.promptSetItemLock(note.title || 'this note');
     if (!h) return;
-    note.lockHash = h;
+    Object.assign(note, h);
     Lock.markUnlocked(note.id);
     changed({ hist: false });
     UI.toast('Note locked with padlock');
@@ -756,7 +759,7 @@ function detailsSheet() {
       <div><span>Drawings &amp; stickers</span><b>${totalStrokes} stroke${totalStrokes === 1 ? '' : 's'} · ${totalStickers} sticker${totalStickers === 1 ? '' : 's'}</b></div>
       <div><span>Group / Notebook</span><b>${folder ? esc(folder.name) : 'Loose note'}</b></div>
       <div><span>Linked calendar date</span><b>${note.date ? esc(fmtShort(note.date)) : 'Not linked'}</b></div>
-      <div><span>Padlock</span><b>${Lock.isItemLocked(note) ? 'Locked with PIN' : 'Unlocked'}</b></div>
+      <div><span>Padlock</span><b>${Lock.isItemLocked(note) ? 'Locked' : 'Unlocked'}</b></div>
     </div>`,
   });
 }
@@ -2057,7 +2060,7 @@ function moreSheet() {
     html: `<div class="menu">
       <button data-m="details">${ic('file')}<span>Note details (word count &amp; dates)</span></button>
       <button data-m="drawer">${ic('sliders')}<span>Desk drawer &amp; simple mode (${dwCfg.simpleMode ? 'Simple' : 'Drawer'})</span></button>
-      <button data-m="lock">${ic(locked ? 'unlock' : 'lock')}<span>${locked ? 'Remove padlock' : 'Lock note with numeric PIN'}</span></button>
+      <button data-m="lock">${ic(locked ? 'unlock' : 'lock')}<span>${locked ? 'Remove padlock' : 'Lock with a padlock'}</span></button>
       <button data-m="addPage">${ic('pagePlus')}<span>Add extra page (${pages.length} page${pages.length > 1 ? 's' : ''})</span></button>
       <button data-m="folder">${ic('folder')}<span>${folder ? `Group: ${esc(folder.name)}` : 'Move to group / notebook'}</span></button>
       <button data-m="pin">${ic('pin')}<span>${note.pinned ? 'Unpin note' : 'Pin note to top'}</span></button>
@@ -2082,7 +2085,7 @@ function moreSheet() {
     if (m === 'dup') {
       commitTextNow();
       const base = buildSavedNote();
-      const copy = { ...base, id: uid(), title: base.title ? `${base.title} (copy)` : '', created: Date.now(), updated: Date.now(), pinned: false, lockHash: null };
+      const copy = { ...base, id: uid(), title: base.title ? `${base.title} (copy)` : '', created: Date.now(), updated: Date.now(), pinned: false, ...Lock.NO_LOCK };
       if (copy.pages) copy.pages = copy.pages.map((p, i) => ({ ...p, id: uid(), title: i === 0 ? copy.title : p.title }));
       await Store.saveNote(copy);
       api.openNote(copy.id);

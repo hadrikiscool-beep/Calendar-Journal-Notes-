@@ -150,7 +150,7 @@ export function openSyncSheet(onDataChanged) {
           </div>
         </div>
         <div class="sync-actions">
-          <button class="btn ghost" id="secUniBtn">${ic('lock')} ${Lock.hasUniversalPin() ? 'Change universal PIN' : 'Set universal PIN'}</button>
+          <button class="btn ghost" id="secUniBtn">${ic('lock')} ${Lock.hasUniversalPin() ? 'Change universal password' : 'Set universal password'}</button>
           <button class="btn ghost" id="secRelockBtn">Re-lock all</button>
         </div>
       </div>
@@ -181,7 +181,7 @@ export function openSyncSheet(onDataChanged) {
       : 'Save every note, page, drawing, folder & photo into a portable .json file on your device.';
     secStatus.textContent = Lock.hasUniversalPin()
       ? 'Universal recovery password is set. Use it to unlock & reset any forgotten padlock.'
-      : 'Set a universal numeric password so you can recover any locked note or group if you forget its PIN.';
+      : 'Set a universal numeric password so you can recover any locked note or group if you forget its numbers.';
   };
   drawStatus();
 
