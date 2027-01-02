@@ -21,6 +21,8 @@ It is a plain HTML/CSS/JS web app with no build step and no server. Everything i
     - Sync merges both ways: the newer edit of each note wins, and deleted notes are deleted on your other devices too.
     - A gold dot on the cloud button means this device has changes that aren't synced yet.
   - **Backup file:** saves everything, photos included, into one `.json` file. Restoring it on any device adds the notes back.
+- **Find in note:** the 🔍 button in a note highlights every match of a word or phrase. ↑ / ↓ scroll to each one, across all of the note's pages.
+- **Undo / redo** put the cursor back where the change happened, so you can keep typing.
 - **Text styling:** 24 fonts, sizes from 6 to 200 px, and a quick colour strip with recently used colours.
   - Also bold, italic, underline, strikethrough, highlight, alignment and lists.
   - Styles apply to the selected text or to the whole note.

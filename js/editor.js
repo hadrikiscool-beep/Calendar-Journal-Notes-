@@ -13,6 +13,7 @@ import * as Store from './store.js';
 import * as Drawer from './drawer.js';
 import * as Lock from './lock.js';
 import * as Monetize from './monetize.js';
+import * as TP from './textpos.js';
 
 const PAGE_W = 400;
 const BASE_SIZE = 18;
@@ -38,6 +39,10 @@ let hist = [], hi = -1, textDirty = false;
 let dwOpen = false;
 let simpleExpanded = false;
 let orbPos = null;
+let findOpen = false;
+let findQuery = '';
+let findMatches = [];         // { page, field: 'title' | 'body', a, b }
+let findCur = -1;
 let fullViewportH = innerHeight; // tracks full non-keyboard viewport height so keyboard covers oval naturally
 
 const pen = Object.assign({
@@ -88,8 +93,18 @@ const TEMPLATE = `
     <button class="pg-add" id="pgAdd" aria-label="Add extra page">${ic('pagePlus')}<span>+ Page</span></button>
   </div>
   <div class="sp"></div>
+  <button id="edFind" class="icon-btn" aria-label="Find in note">${ic('search')}</button>
   <button id="edMore" class="icon-btn" aria-label="More">${ic('more', 'fat')}</button>
 </header>
+
+<div id="findBar" class="find-bar" role="search" hidden>
+  <span class="find-ic">${ic('search')}</span>
+  <input id="findIn" type="search" placeholder="Find in note" aria-label="Find in note" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false">
+  <span id="findCount" class="find-count" aria-live="polite"></span>
+  <button id="findPrev" aria-label="Previous match">${ic('up')}</button>
+  <button id="findNext" aria-label="Next match">${ic('down')}</button>
+  <button id="findClose" aria-label="Close find">${ic('x')}</button>
+</div>
 
 <div id="hud" class="hud">
   <button data-hud="rotl" aria-label="Rotate left">${ic('rotl')}</button>
@@ -199,7 +214,7 @@ export function initEditor(callbacks) {
   E.root = root;
   for (const id of [
     'edBg', 'scroller', 'sizer', 'world', 'page', 'edited', 'datePill', 'title', 'body', 'stickers', 'sel', 'ink',
-    'edBack', 'edMore', 'pageCtrl', 'pgPrev', 'pgInd', 'pgLbl', 'pgNext', 'pgAdd',
+    'edBack', 'edMore', 'edFind', 'findBar', 'findIn', 'findCount', 'findPrev', 'findNext', 'findClose', 'pageCtrl', 'pgPrev', 'pgInd', 'pgLbl', 'pgNext', 'pgAdd',
     'hud', 'hudRot', 'hudZoom', 'hudFinger', 'hudLock', 'drawPanel', 'penColors', 'sizeSl', 'sizeDot', 'sizeLbl',
     'fmtPanel', 'scopeSeg', 'fontList', 'sizeVal', 'fontSl', 'sizePresets', 'colorStrip', 'ctSeg', 'swatches', 'stkBar', 'behindBtn',
     'dwMount', 'actionOrb', 'orbCore', 'simpleMoreBtn', 'orbSimpleTray', 'simplePinBtn', 'simpleDateBtn', 'simpleLockBtn',
@@ -210,7 +225,7 @@ export function initEditor(callbacks) {
   cache = document.createElement('canvas');
   cctx = cache.getContext('2d');
 
-  for (const el of $$('.ed-bar, .tpanel, .hud, .stkbar, .ed-top, #actionOrb, #dwMount', root)) {
+  for (const el of $$('.ed-bar, .tpanel, .hud, .stkbar, .ed-top, #findBar, #actionOrb, #dwMount', root)) {
     el.addEventListener('pointerdown', e => { if (!e.target.closest('input')) e.preventDefault(); });
     el.addEventListener('mousedown', e => { if (!e.target.closest('input')) e.preventDefault(); });
   }
@@ -220,6 +235,7 @@ export function initEditor(callbacks) {
   bindDraw();
   bindBars();
   bindPages();
+  bindFind();
   bindActionOval();
   buildFmtPanel();
   buildDrawPanel();
@@ -298,6 +314,7 @@ function loadPageIntoDom(idx, { animateDir = 0 } = {}) {
   E.scroller.scrollTop = 0;
   measure();
   requestRender(true);
+  if (findOpen && !findJumping) refreshFind();
 }
 
 function addExtraPage() {
@@ -435,6 +452,7 @@ export async function openEditor(n, { isNew = false } = {}) {
   updateMeta();
   updatePageUI();
   hist = []; hi = -1; textDirty = false;
+  closeFind({ silent: true });
   pushHist();
   layout();
   restoreOrbPos();
@@ -457,6 +475,7 @@ export async function closeEditor({ discard = false } = {}) {
   const empty = discard || !hasAnyContent;
   save.cancel();
   closePanels();
+  closeFind({ silent: true });
   setDrawerOpen(false);
   clearBg(E.edBg);
   if (empty) await Store.deleteNote(savedCopy.id);
@@ -892,6 +911,7 @@ function applyMode(m) {
 function setMode(m) {
   if (m === mode || animating) return;
   closePanels();
+  if (m !== 'type' && findOpen) closeFind();
   if (mode === 'draw') return leaveDraw(m);
   if (m === 'draw') return enterDraw();
   if (m !== 'type') blurText();
@@ -994,10 +1014,12 @@ function restore(s) {
     pageIdx = s.pageIdx;
     updatePageUI();
   }
+  const before = caretInfo();
   note.title = s.title;
   if (E.title.textContent !== s.title) E.title.textContent = s.title;
   note.html = s.html;
   if (E.body.innerHTML !== s.html) E.body.innerHTML = s.html;
+  placeCaretAfterRestore(before);
   const bgChanged = note.bg !== s.bg;
   note.strokes = s.strokes;
   note.stickers = s.stickers;
@@ -1014,6 +1036,213 @@ function restore(s) {
   save();
   measure();
   updUndo();
+  if (findOpen) refreshFind();
+}
+
+// Undo/redo replace the page's text, which would drop the caret at the start.
+// Instead, note where it was, and afterwards put it where the undone change happened.
+function caretInfo() {
+  const a = document.activeElement;
+  const field = a === E.body || a === E.title ? a : null;
+  const info = { field, body: TP.flatten(E.body).text, title: TP.flatten(E.title).text, k: 0 };
+  const sel = getSelection();
+  if (field && sel.rangeCount && field.contains(sel.anchorNode)) {
+    info.k = TP.offsetOf(TP.flatten(field), sel.anchorNode, sel.anchorOffset);
+  }
+  return info;
+}
+
+function placeCaretAfterRestore(before) {
+  const body = TP.flatten(E.body), title = TP.flatten(E.title);
+  let field = null, flat = null, k = 0;
+  if (body.text !== before.body) { field = E.body; flat = body; k = TP.changeEnd(before.body, body.text); }
+  else if (title.text !== before.title) { field = E.title; flat = title; k = TP.changeEnd(before.title, title.text); }
+  else if (before.field) { field = before.field; flat = field === E.body ? body : title; k = Math.min(before.k, flat.text.length); }
+  if (!field) return;
+  const r = TP.rangeFor(flat, k, k);
+  if (before.field) {
+    // The keyboard is up: keep typing right where the change was.
+    if (document.activeElement !== field) field.focus({ preventScroll: true });
+    const sel = getSelection();
+    sel.removeAllRanges();
+    sel.addRange(r);
+    if (field === E.body) savedRange = r.cloneRange();
+  }
+  if (mode === 'type') revealRange(r, { onlyIfHidden: true });
+}
+
+// Scroll the note so a piece of text is comfortably on screen (not under the top bar or keyboard).
+function revealRange(r, { onlyIfHidden = false, smooth = false } = {}) {
+  let rect = r.getBoundingClientRect();
+  if (!rect.height && !rect.width) {
+    const n = r.startContainer.nodeType === 1 ? r.startContainer : r.startContainer.parentElement;
+    if (n) rect = n.getBoundingClientRect();
+  }
+  const visH = window.visualViewport ? visualViewport.height : innerHeight;
+  const topSafe = (findOpen ? 120 : 72), bottomSafe = visH - 90;
+  if (onlyIfHidden && rect.top >= topSafe && rect.bottom <= bottomSafe) return;
+  const target = Math.max(topSafe + 10, visH * 0.32);
+  const top = E.scroller.scrollTop + rect.top - target;
+  E.scroller.scrollTo({ top: Math.max(0, top), behavior: smooth ? 'smooth' : 'auto' });
+}
+
+/* ====================================================================== */
+/* find in note                                                           */
+/* ====================================================================== */
+
+let findJumping = false;
+const FIND_ALL = 'cozy-find', FIND_CUR = 'cozy-find-cur';
+const canHighlight = () => typeof CSS !== 'undefined' && CSS.highlights && typeof Highlight === 'function';
+const refreshFindSoon = debounce(() => refreshFind(), 250);
+
+function bindFind() {
+  const search = debounce(() => { findQuery = E.findIn.value; refreshFind({ jump: true }); }, 120);
+  // A new search lands on the first match from here; the arrows then step from it.
+  const step = d => {
+    if (E.findIn.value !== findQuery) { search.flush(); return; }
+    stepFind(d);
+  };
+  E.findIn.addEventListener('input', search);
+  E.findIn.addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); step(e.shiftKey ? -1 : 1); }
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeFind(); }
+  });
+  E.findPrev.addEventListener('click', () => step(-1));
+  E.findNext.addEventListener('click', () => step(1));
+  E.findClose.addEventListener('click', () => closeFind());
+  // Android's back button closes the find bar first.
+  addEventListener('popstate', () => {
+    if (findOpen && !(history.state && history.state.findBar)) closeFind({ fromPop: true });
+  });
+}
+
+function openFind() {
+  if (!note) return;
+  if (mode !== 'type') setMode('type');
+  closePanels();
+  const sel = getSelection();
+  const picked = sel.rangeCount && !sel.isCollapsed && (E.body.contains(sel.anchorNode) || E.title.contains(sel.anchorNode))
+    ? sel.toString().trim() : '';
+  if (picked && picked.length <= 80 && !picked.includes('\n')) E.findIn.value = picked;
+  if (!findOpen) {
+    findOpen = true;
+    E.findBar.hidden = false;
+    E.root.dataset.find = '1';
+    history.pushState({ ...(history.state || {}), findBar: 1 }, '');
+  }
+  findQuery = E.findIn.value;
+  E.findIn.focus();
+  E.findIn.select();
+  refreshFind({ jump: true });
+}
+
+function closeFind({ silent = false, fromPop = false } = {}) {
+  if (!findOpen) return Promise.resolve();
+  findOpen = false;
+  E.findBar.hidden = true;
+  delete E.root.dataset.find;
+  refreshFindSoon.cancel();
+  findMatches = [];
+  findCur = -1;
+  if (canHighlight()) { CSS.highlights.delete(FIND_ALL); CSS.highlights.delete(FIND_CUR); }
+  if (document.activeElement === E.findIn) E.findIn.blur();
+  if (silent || fromPop || !(history.state && history.state.findBar)) return Promise.resolve();
+  return new Promise(res => {
+    let done = false;
+    const finish = () => { if (done) return; done = true; removeEventListener('popstate', finish); res(); };
+    addEventListener('popstate', finish);
+    setTimeout(finish, 400);
+    history.back();
+  });
+}
+
+function pageTextBox(value, isHtml) {
+  const d = document.createElement('div');
+  if (isHtml) d.innerHTML = sanitize(value || ''); else d.textContent = value || '';
+  return d;
+}
+
+// Search every page of the note (title and text). jump: go to the first match from where you are.
+function refreshFind({ jump = false } = {}) {
+  if (!findOpen || !note) return;
+  commitCurrentPage();
+  const prev = findMatches[findCur];
+  findMatches = [];
+  if (findQuery.trim()) {
+    pages.forEach((p, i) => {
+      const here = i === pageIdx;
+      const t = TP.flatten(here ? E.title : pageTextBox(p.title, false)).text;
+      const b = TP.flatten(here ? E.body : pageTextBox(p.html, true)).text;
+      for (const [x, y] of TP.findAll(t, findQuery)) findMatches.push({ page: i, field: 'title', a: x, b: y });
+      for (const [x, y] of TP.findAll(b, findQuery)) findMatches.push({ page: i, field: 'body', a: x, b: y });
+    });
+  }
+  if (!findMatches.length) findCur = -1;
+  else if (jump || !prev) findCur = firstMatchFromHere();
+  else {
+    // Still typing in the note: stay on the same match (or the next one).
+    const key = m => m.page * 1e9 + (m.field === 'body' ? 5e8 : 0) + m.a;
+    const i = findMatches.findIndex(m => key(m) >= key(prev));
+    findCur = i >= 0 ? i : findMatches.length - 1;
+  }
+  paintFind();
+  if (jump && findCur >= 0) gotoMatch(findCur, { smooth: true });
+}
+
+// The first match on screen or below it, on this page; else on a later page; else the first.
+function firstMatchFromHere() {
+  const rs = pageMatchRanges();
+  const onScreen = rs.find(([, r]) => r.getBoundingClientRect().bottom >= 110);
+  if (onScreen) return onScreen[0];
+  if (rs.length) return rs[0][0];
+  const later = findMatches.findIndex(m => m.page > pageIdx);
+  return later >= 0 ? later : 0;
+}
+
+// [matchIndex, Range] for the matches on the page being shown.
+function pageMatchRanges() {
+  const ft = TP.flatten(E.title), fb = TP.flatten(E.body);
+  const out = [];
+  findMatches.forEach((m, i) => {
+    if (m.page !== pageIdx) return;
+    try { out.push([i, TP.rangeFor(m.field === 'title' ? ft : fb, m.a, m.b)]); } catch { /* text changed under it */ }
+  });
+  return out;
+}
+
+function paintFind() {
+  const n = findMatches.length, q = findQuery.trim();
+  E.findCount.textContent = q ? `${n ? findCur + 1 : 0}/${n}` : '';
+  E.findBar.classList.toggle('none', !!q && !n);
+  E.findPrev.disabled = E.findNext.disabled = n === 0;
+  if (!canHighlight()) return;
+  const all = new Highlight(), cur = new Highlight();
+  for (const [i, r] of pageMatchRanges()) (i === findCur ? cur : all).add(r);
+  CSS.highlights.set(FIND_ALL, all);
+  CSS.highlights.set(FIND_CUR, cur);
+}
+
+function stepFind(d) {
+  const n = findMatches.length;
+  if (!n) return;
+  findCur = ((findCur < 0 ? (d > 0 ? -1 : 0) : findCur) + d + n) % n;
+  gotoMatch(findCur, { smooth: true });
+}
+
+function gotoMatch(i, { smooth = false } = {}) {
+  const m = findMatches[i];
+  if (!m) return;
+  let samePage = true;
+  if (m.page !== pageIdx) {
+    samePage = false;
+    commitTextNow();
+    findJumping = true;
+    loadPageIntoDom(m.page, { animateDir: m.page > pageIdx ? 1 : -1 });
+    findJumping = false;
+  }
+  paintFind();
+  const hit = pageMatchRanges().find(([j]) => j === i);
+  if (hit) revealRange(hit[1], { smooth: smooth && samePage });
 }
 
 function updUndo() {
@@ -1088,6 +1317,7 @@ function bindText() {
     textCommit();
     changed({ hist: false });
     updUndo();
+    if (findOpen) refreshFindSoon();
   });
   E.title.addEventListener('input', () => {
     if (E.title.innerHTML === '<br>') E.title.innerHTML = '';
@@ -1096,6 +1326,7 @@ function bindText() {
     textCommit();
     changed({ hist: false });
     updUndo();
+    if (findOpen) refreshFindSoon();
   });
   E.title.addEventListener('keydown', e => {
     if (e.key === 'Enter') { e.preventDefault(); caretTo(E.body, false); }
@@ -1836,8 +2067,12 @@ function bindBars() {
     pickColor(b.dataset.c);
   });
 
-  E.edBack.addEventListener('click', () => api.onBack());
+  E.edBack.addEventListener('click', async () => {
+    if (findOpen) await closeFind();
+    api.onBack();
+  });
   E.edMore.addEventListener('click', moreSheet);
+  E.edFind.addEventListener('click', () => (findOpen ? closeFind() : openFind()));
 
   E.photoIn.addEventListener('change', async () => {
     const f = E.photoIn.files[0];
@@ -1871,8 +2106,10 @@ function onKey(e) {
   const mod = e.ctrlKey || e.metaKey;
   if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
   if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); return; }
+  if (mod && e.key.toLowerCase() === 'f') { e.preventDefault(); openFind(); return; }
   if (e.key === 'Escape') {
-    if (dwOpen) setDrawerOpen(false);
+    if (findOpen) closeFind();
+    else if (dwOpen) setDrawerOpen(false);
     else if (panel) closePanels();
     else if (mode !== 'type') setMode('type');
   }
@@ -2058,6 +2295,7 @@ function moreSheet() {
   const s = UI.openSheet({
     title: '',
     html: `<div class="menu">
+      <button data-m="find">${ic('search')}<span>Find in note</span></button>
       <button data-m="details">${ic('file')}<span>Note details (word count &amp; dates)</span></button>
       <button data-m="drawer">${ic('sliders')}<span>Desk drawer &amp; simple mode (${dwCfg.simpleMode ? 'Simple' : 'Drawer'})</span></button>
       <button data-m="lock">${ic(locked ? 'unlock' : 'lock')}<span>${locked ? 'Remove padlock' : 'Lock with a padlock'}</span></button>
@@ -2075,6 +2313,7 @@ function moreSheet() {
     if (!b) return;
     const m = b.dataset.m;
     await s.close();
+    if (m === 'find') openFind();
     if (m === 'details') detailsSheet();
     if (m === 'drawer') Drawer.openDrawerCustomizeSheet(() => mountDrawer());
     if (m === 'lock') toggleNoteLock();
